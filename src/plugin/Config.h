@@ -44,6 +44,7 @@ namespace Config
 
 		// the look
 		int   heatColours = 0;  // the steel colouring with heat (straw, bronze, blue): 0 every weapon, 1 only the game's own, 2 none
+		bool  headHeat = false; // and on a mace's flanges or a warhammer's faces too (off: blades and axes only)
 		float sparks = 1.0f;    // how many sparks fly (0 none)
 		int   light = 0;        // the smithy's light: 0 the game's time of day, 1 always day, 2 always night
 		bool  lantern = true;   // a lantern hung over the work

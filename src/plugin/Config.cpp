@@ -88,6 +88,7 @@ namespace Config
 		put("Play", "Tips", v.tips ? "1" : "0");
 		put("Play", "ControllerButtons", v.padStyle == 1 ? "PlayStation" : "Xbox");
 		put("Look", "HeatColours", v.heatColours == 1 ? "Game" : v.heatColours == 2 ? "Off" : "All");
+		put("Look", "HeadHeatColours", v.headHeat ? "1" : "0");
 		put("Look", "Sparks", f(v.sparks));
 		put("Look", "Light", v.light == 1 ? "Day" : v.light == 2 ? "Night" : "Game");
 		put("Look", "Lantern", v.lantern ? "1" : "0");
@@ -131,6 +132,7 @@ namespace Config
 			const auto li = Str("Look", "Light", "Game");
 			v.light = _stricmp(li.c_str(), "Day") == 0 ? 1 : _stricmp(li.c_str(), "Night") == 0 ? 2 : 0;
 		}
+		v.headHeat = Bool("Look", "HeadHeatColours", v.headHeat);
 		v.sparks = std::clamp(Float("Look", "Sparks", v.sparks), 0.0f, 2.0f);
 		v.lantern = Bool("Look", "Lantern", v.lantern);
 		{

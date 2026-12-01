@@ -176,10 +176,15 @@ namespace Grind
 			}
 			return false;
 		}
-		// the steel colours with heat on this one (the settings: every weapon, only the game's own, or none)
+		// the steel colours with heat on this one (the settings: every weapon, only the game's own, or none; a mace's or
+		// warhammer's head only if asked for)
 		bool HeatColours()
 		{
-			const int hc = Config::Get().heatColours;
+			const auto& c = Config::Get();
+			if (g_bt && !c.headHeat) {
+				return false;  // (a mace's or warhammer's head: off unless asked for, the heat bar says it)
+			}
+			const int hc = c.heatColours;
 			return hc == 0 || (hc == 1 && GameOwn(g_job.weap));
 		}
 

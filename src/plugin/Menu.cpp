@@ -58,6 +58,8 @@ namespace Menu
 			UI::SeparatorText(L("The look").c_str());
 			Choice("Heat colours", v.heatColours, { "On every weapon", "Only on the game's own weapons", "Off" });
 			Hint("The steel turning straw, bronze and blue as it heats. The game's own weapons only: none on a weapon a mod adds, whose mesh may not be what Hearthedging expects. The heat bar shows it either way.");
+			Changed(UI::Checkbox(L("Heat colours on maces and warhammers too").c_str(), &v.headHeat));
+			Hint("Off: only blades and axes colour, where it shows which stretch is hot. A head's faces are small and worked whole: the heat bar says it.");
 			Changed(UI::SliderFloat(L("Sparks").c_str(), &v.sparks, 0.0f, 2.0f, "%.2f"));
 			Hint("How many sparks fly. 0 is none (they tell you the angle: the hints and the bar still do).");
 			Choice("Smithy light", v.light, { "The game's time of day", "Always day", "Always night" });
