@@ -181,7 +181,7 @@ namespace Grind
 		bool HeatColours()
 		{
 			const auto& c = Config::Get();
-			if (g_bt && !c.headHeat) {
+			if (he::IsBlunt(g_job.kind) && !c.headHeat) {
 				return false;  // (a mace's or warhammer's head: off unless asked for, the heat bar says it)
 			}
 			const int hc = c.heatColours;
