@@ -1,0 +1,58 @@
+// Hearthedging - sharpen by hand at Skyrim's grindstone.
+// Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
+#pragma once
+
+#include <map>
+#include <set>
+#include <string>
+
+// Data\SKSE\Plugins\Hearthedging.ini
+namespace Config
+{
+	// our own sounds that can be turned up or down one by one (the game's own grindstone, bow and blade sounds follow
+	// the game's sound settings): their names and what the settings page calls them
+	inline constexpr const char* kSoundNames[] = { "ting", "tick", "thunk", "whoosh", "thrum" };
+	inline constexpr const char* kSoundLabels[] = { "A spot coming keen", "The brace twist and the serving", "The wheel's turn", "A string let go", "A string set ringing" };
+
+	struct Values
+	{
+		bool  enabled = true;   // off: the grindstone is the game's own, as if we weren't here
+		bool  ask = true;       // ask Quick or By Hand after each improvement (off: always by hand)
+
+		// what it earns, on top of what the game's grindstone gave
+		float tierStep = 0.1f;       // the improvement one tier is worth (the game's own: 0.1 a level)
+		float beyondLegendary = 0.3f;  // what a full Legendary job adds past Legendary
+
+		// the view
+		float tiltDeg = 40.0f;  // (the shared scene's; the grindstone sets its own camera)
+		float zoom = 1.0f;      // > 1 closer
+
+		// play
+		float mouseSpeed = 1.0f;
+		float uiScale = 1.0f;
+		bool  sound = true;
+		float volume = 0.8f;         // the grindstone, the blade, the string
+		float ambience = 0.5f;       // the wheel's loops
+		float effectsVolume = 0.8f;  // menu clicks
+		static constexpr float kSoundDefault = 0.8f;
+		std::map<std::string, float> soundLevels;
+		bool  hints = true;
+		bool  tips = true;
+		int   padStyle = 0;  // the controller's button names: 0 Xbox, 1 PlayStation
+
+		// diagnostics
+		bool debugOverlay = false;  // draws the edges and faces found
+		bool logInput = false;
+	};
+
+	const Values& Get();
+	Values&       Edit();
+	void          Load();
+	void          Save();
+	bool          TipSeen(const char* a_name);
+	void          MarkTipSeen(const char* a_name);
+	void          ResetTips();
+	// [Edges]: a weapon whose edge was found running onto its grip: its mesh's file name (no folder) and where the
+	// edge really starts, as a share of the blade from the grip (0..1)
+	float EdgeStart(const std::string& a_model);
+}
