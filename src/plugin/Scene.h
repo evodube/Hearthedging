@@ -41,6 +41,7 @@ namespace Scene
 		bool  onlyFlat = false; // only its flattest shape: a dish's food without its bowl
 		bool  hideFlat = false; // all but its flattest shape: a pot without the food modelled in it
 		float glass[4]{};          // fine glass: rgb its tint, w on (clear, the room reflected in it)
+		float edge[36]{};          // a blade's edge for its heat colours (see Render3D::Item::edge)
 	};
 
 	void Register();  // kDataLoaded: the menu

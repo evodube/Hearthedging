@@ -60,6 +60,10 @@ namespace Render3D
 		bool  unlit = false;           // its texture's colour as it is (times tint), no light, no fog: a sky
 		float fx[4]{};                 // lumps (unkneaded dough), flour dusted on, crust (blistered, uneven), wet glisten
 		float spot[4]{};               // where the flour is (middle, radius; 0: all over)
+		// a blade's edge, for its heat colours (mode 3): the blade's plane (origin xyz, w 12 if there's an edge; across;
+		// along), then 12 points along the edge heel to tip in that plane (x, y each): the colours keep to it, however it
+		// curves (a bearded axe's)
+		float edge[36]{};
 		float fx2[4]{};                // a liquid's surface rippling, fat glinting on it
 		float glass[4]{};              // fine glass (drawn last, far wall then near): rgb its tint, w on
 

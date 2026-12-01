@@ -63,6 +63,10 @@ cbuffer Object : register(b1)
 	float4 spot;        // where flour's dusted (the board round the dough): middle, radius
 	float4 fx2;         // x a liquid's surface rippling (by how hard it boils), y fat glinting on it
 	float4 glass;       // fine glass: rgb its tint; w 1 its far wall (seen through it, from inside), 2 its near wall
+	float4 edgeO;       // a blade's plane: origin, w 12 if it has an edge (its heat colours keep to it)
+	float4 edgeX;       // across the blade
+	float4 edgeY;       // along it
+	float4 edgeP[6];    // 12 points along its edge, heel to tip (x, y in that plane)
 };
 cbuffer Sprite : register(b3)
 {
@@ -234,7 +238,24 @@ float CookAt(float3 n, float3 w)
 	if (cookAxis.w > 2.5) {
 		// along an axis (a blade's heat, heel to tip): xyz the axis over its length, cookRef.xyz where it starts
 		float t = dot(w - cookRef.xyz, cookAxis.xyz), m = 1;
-		if (cookAxis.w < 3.5 && any(cookAxis.xyz != 0)) {
+		if (cookAxis.w < 3.5 && edgeO.w > 1.5 && spot.w > 0) {
+			// a blade's: along its very edge, however it curves - how far this is from the edge (in the blade's plane),
+			// and how far along it (for the bands, heel to tip)
+			float3 r = w - edgeO.xyz;
+			float2 p = float2(dot(r, edgeX.xyz), dot(r, edgeY.xyz));
+			float  best = 1e9, bu = 0;
+			[unroll] for (int k = 0; k < 11; ++k) {
+				float2 a = (k & 1) ? edgeP[k >> 1].zw : edgeP[k >> 1].xy;
+				float2 b = ((k + 1) & 1) ? edgeP[(k + 1) >> 1].zw : edgeP[(k + 1) >> 1].xy;
+				float2 ab = b - a;
+				float  f = saturate(dot(p - a, ab) / max(dot(ab, ab), 1e-6));
+				float  d = length(p - (a + ab * f));
+				if (d < best) { best = d; bu = (k + f) / 11.0; }
+			}
+			if (best > spot.w) return 0;
+			m = 1 - smoothstep(0, spot.w, best);
+			t = bu;
+		} else if (cookAxis.w < 3.5 && any(cookAxis.xyz != 0)) {
 			// a blade's: only along the blade, and only near its edge (spot: the way out of the edge, w the width the
 			// colour fades over), as the preview's: never the grip, the guard or the flat
 			if (t < -0.03 || t > 1.03) return 0;
@@ -885,6 +906,7 @@ float4 PSComposite(FSOut i) : SV_Target
 			float         spot[4];
 			float         fx2[4];
 			float         glass[4];
+			float         edge[36];
 		};
 		struct CBSprite
 		{
@@ -2174,6 +2196,7 @@ float4 PSComposite(FSOut i) : SV_Target
 			std::memcpy(ob.spot, it.spot, sizeof(ob.spot));
 			std::memcpy(ob.fx2, it.fx2, sizeof(ob.fx2));
 			std::memcpy(ob.glass, it.glass, sizeof(ob.glass));
+			std::memcpy(ob.edge, it.edge, sizeof(ob.edge));
 			if (it.glass[3] > 0.5f) {
 				ob.glass[3] = g_glassSide;
 			}

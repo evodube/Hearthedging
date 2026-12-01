@@ -2259,6 +2259,7 @@ namespace Scene
 				it.hollowDepth = lk.hollowDepth;
 				std::memcpy(it.fx, lk.fx, sizeof(it.fx));
 				std::memcpy(it.spot, lk.spot, sizeof(it.spot));
+				std::memcpy(it.edge, lk.edge, sizeof(it.edge));
 				std::memcpy(it.fx2, lk.fx2, sizeof(it.fx2));
 				std::memcpy(it.glass, lk.glass, sizeof(it.glass));
 				if (lk.glass[3] > 0.5f) {

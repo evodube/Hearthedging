@@ -1071,9 +1071,21 @@ namespace Grind
 				const double l2 = std::max(1e-6, d.Dot(d));
 				lk.cookAxis[0] = static_cast<float>(d.x / l2), lk.cookAxis[1] = static_cast<float>(d.y / l2), lk.cookAxis[2] = static_cast<float>(d.z / l2);
 				lk.cookRef[0] = static_cast<float>(a.x), lk.cookRef[1] = static_cast<float>(a.y), lk.cookRef[2] = static_cast<float>(a.z);
-				// only near the edge: the way out of it, and the 3 cm the colour fades over going in
+				// only near the edge, however it curves: the edge as 12 points in the blade's own plane, and the 3 cm the
+				// colour fades over going in from it
 				const Vec3 out = (g_rot * Vec3{ static_cast<double>(g_blade.edges[e].sign), 0, 0 }).Normalized();
 				lk.spot[0] = static_cast<float>(out.x), lk.spot[1] = static_cast<float>(out.y), lk.spot[2] = static_cast<float>(out.z), lk.spot[3] = static_cast<float>(U(0.03));
+				{
+					const Vec3 ex = g_rot * Vec3{ 1, 0, 0 }, ey = g_rot * Vec3{ 0, 1, 0 };
+					lk.edge[0] = static_cast<float>(g_pos.x), lk.edge[1] = static_cast<float>(g_pos.y), lk.edge[2] = static_cast<float>(g_pos.z), lk.edge[3] = 12.0f;
+					lk.edge[4] = static_cast<float>(ex.x), lk.edge[5] = static_cast<float>(ex.y), lk.edge[6] = static_cast<float>(ex.z);
+					lk.edge[8] = static_cast<float>(ey.x), lk.edge[9] = static_cast<float>(ey.y), lk.edge[10] = static_cast<float>(ey.z);
+					for (int j = 0; j < 12; ++j) {
+						const Vec3 p = EdgePoint(e, j / 11.0);  // (the blade's own frame: x across, y along)
+						lk.edge[12 + j * 2] = static_cast<float>(p.x);
+						lk.edge[13 + j * 2] = static_cast<float>(p.y);
+					}
+				}
 				lk.emissive[0] = lk.emissive[1] = lk.emissive[2] = 0.0f;  // (no flashing)
 			} else if (g_bt) {
 				const auto& f = g_bt->faces[g_bt->face];
@@ -1084,6 +1096,7 @@ namespace Grind
 				}
 				lk.cookAxis[0] = lk.cookAxis[1] = lk.cookAxis[2] = 0.0f;  // (all along: one band)
 				lk.spot[3] = 0.0f;
+				lk.edge[3] = 0.0f;
 				// a face coming up bright flashes
 				double fl = 0;
 				for (const auto& g : g_bt->faces) {
