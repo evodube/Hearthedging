@@ -71,6 +71,24 @@ namespace he
 			return lo <= hi ? std::make_pair(lo, hi) : std::make_pair(kNaN, kNaN);
 		}
 
+		// and how thick it is there (z): a grip is round, as thick as it's wide; a blade is flat
+		double Thickness(const Cloud& a_c, double a_y)
+		{
+			double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+			const auto& t = *a_c.tri;
+			for (std::size_t k = 0; k + 2 < t.size(); k += 3) {
+				for (int e = 0; e < 3; ++e) {
+					const int i = t[k + e], j = t[k + (e + 1) % 3];
+					const double y1 = a_c.y[i], y2 = a_c.y[j];
+					if ((y1 - a_y) * (y2 - a_y) < 0) {
+						const double f = (a_y - y1) / (y2 - y1), z = a_c.z[i] + (a_c.z[j] - a_c.z[i]) * f;
+						lo = std::min(lo, z), hi = std::max(hi, z);
+					}
+				}
+			}
+			return lo <= hi ? hi - lo : kNaN;
+		}
+
 		std::vector<double> Linspace(double a_a, double a_b, int a_n)
 		{
 			std::vector<double> v(a_n);
@@ -188,6 +206,19 @@ namespace he
 				}
 				const int justPast = std::min(static_cast<int>(ys.size()) - 1, g + std::max(2, static_cast<int>(ys.size() * 0.03)));
 				start = start < 0 ? justPast : std::max(start, justPast);
+			}
+			if (ys[g] < y0 + L * 0.2) {  // the widest point down at the end: a pommel wider than the guard (the Nordic
+			                              // dagger's hook), and the grip after it taken for where the blade starts. Past
+			                              // the grip (round: as thick as it's wide; a blade is flat. Not elsewhere: an
+			                              // Ebony blade is nearly as thick near its heel)
+				const int n = static_cast<int>(ys.size());
+				while (start + 1 < n && ys[start] < y0 + L * 0.45 && Ok(w[start]) && w[start] > 0) {
+					const double th = Thickness(a_c, ys[start]);
+					if (!(Ok(th) && th > w[start] * 0.7)) {
+						break;
+					}
+					++start;
+				}
 			}
 			{  // a second guard past the first: a leather-wrapped ricasso ending in langets (the Steel Greatsword). The edge
 			   // starts past them, not on the leather

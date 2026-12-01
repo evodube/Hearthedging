@@ -624,7 +624,9 @@ namespace Grind
 			}
 			P.weapon = Scene::Add(g_job.model);
 			if (P.weapon >= 0) {
-				Scene::HideShapes(P.weapon, { "scb", "scabbard", "blood", "sheath", "swordholder" });
+				// (blood: the splatter shapes by name, or a texture in the game's blood folder; not just "blood", or the Bloodskal
+				// Blade - BloodSword:0, bloodsword_d.dds - would hide itself)
+				Scene::HideShapes(P.weapon, { "scb", "scabbard", "edgeblood", "\\blood\\", "sheath", "swordholder" });
 				Scene::Hide(P.weapon, true);
 			}
 			smithy::Build();

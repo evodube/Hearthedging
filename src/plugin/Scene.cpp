@@ -1539,9 +1539,22 @@ namespace Scene
 			if (!BuffersOf(a_geo, bufs) || !Visible(a_geo, p.node.get()) || LeftOut(p, a_geo)) {
 				return RE::BSVisit::BSVisitControl::kContinue;
 			}
-			// a glow (an effect shader: Dawnbreaker's sun) isn't the steel: it would make a disc the weapon's width
-			if (auto* prop = a_geo->GetGeometryRuntimeData().shaderProperty.get(); prop && netimmerse_cast<RE::BSEffectShaderProperty*>(prop)) {
-				return RE::BSVisit::BSVisitControl::kContinue;
+			// a glow (an effect shader: Dawnbreaker's sun) isn't the steel: it would make a disc the weapon's width. Nor is a
+			// part dressed in an effect's texture (Miraak's sword's tentacles, coiled round its hilt and blade): still drawn
+			if (auto* prop = a_geo->GetGeometryRuntimeData().shaderProperty.get(); prop) {
+				if (netimmerse_cast<RE::BSEffectShaderProperty*>(prop)) {
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				auto* lit = netimmerse_cast<RE::BSLightingShaderProperty*>(prop);
+				auto* mat = lit ? static_cast<RE::BSLightingShaderMaterialBase*>(lit->material) : nullptr;
+				auto* set = mat ? mat->textureSet.get() : nullptr;
+				if (const char* tp = set ? set->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse) : nullptr; tp && *tp) {
+					std::string t = tp;
+					std::transform(t.begin(), t.end(), t.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+					if (t.find("\\effects\\") != std::string::npos || t.rfind("effects\\", 0) == 0) {
+						return RE::BSVisit::BSVisitControl::kContinue;
+					}
+				}
 			}
 			const auto id = (reinterpret_cast<std::uint64_t>(bufs.vb) ^ (static_cast<std::uint64_t>(bufs.vertexCount) << 48) ^ (bufs.desc * 0x9E3779B97F4A7C15ull)) + 0x5157;
 			std::vector<float>         pos;
@@ -2252,6 +2265,15 @@ namespace Scene
 				std::memcpy(it.shape, lk.shape, sizeof(it.shape));
 				std::memcpy(it.uv, lk.uv, sizeof(it.uv));
 				it.cookMode = lk.cookMode;
+				if (it.cookMode == 3 && set) {  // (a part in an effect's texture isn't the steel: Miraak's sword's tentacles)
+					if (const char* tp = set->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse); tp && *tp) {
+						std::string t = tp;
+						std::transform(t.begin(), t.end(), t.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+						if (t.find("\\effects\\") != std::string::npos || t.rfind("effects\\", 0) == 0) {
+							it.cookMode = 0;
+						}
+					}
+				}
 				std::memcpy(it.cook, lk.cook, sizeof(it.cook));
 				std::memcpy(it.cookAxis, lk.cookAxis, sizeof(it.cookAxis));
 				std::memcpy(it.cookRef, lk.cookRef, sizeof(it.cookRef));
