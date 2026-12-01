@@ -35,6 +35,8 @@ namespace Grind
 		}
 		double U(double a_metres) { return a_metres / he::kUnit; }  // metres -> game units
 
+		// the preview's master level (0.9 x 0.7) over ours (each sound's 0.8 x the 0.8 slider x the 1.6 master)
+		constexpr float kPV = 0.615f;
 		std::mt19937 g_rng{ 12345 };
 		double       Rnd(double a_lo, double a_hi) { return std::uniform_real_distribution<double>(a_lo, a_hi)(g_rng); }
 		double       Gauss() { return std::normal_distribution<double>(0.0, 1.0)(g_rng); }
@@ -183,6 +185,8 @@ namespace Grind
 		double g_inspect = 0.0;  // 0 on the stone .. 1 held up to look at
 		bool   g_inspectHold = false;
 		double g_readAt = 0.0;
+		bool   g_pressedOnce = false;
+		double g_flash = 0.0;  // a glint over the edge when a spot (or the whole edge) comes keen
 
 		// input
 		bool   g_lmb = false, g_rmb = false;
@@ -237,7 +241,8 @@ namespace Grind
 			Done,
 			Help,
 			Turn,
-			View
+			View,
+			Again
 		};
 		std::vector<Act> g_acts;
 		std::mutex       g_actMtx;
@@ -367,6 +372,55 @@ namespace Grind
 			OpenWork();
 		}
 
+		// The game's own "improved" chime plays the moment the grindstone improves a weapon, before the work at the stone
+		// even begins. While you're at the grindstone it's silenced (its sound forms turned all the way down) and
+		// Hearthedging plays it at the end instead, as the preview does. Put back as it was when the menu closes.
+		std::vector<std::pair<RE::BGSStandardSoundDef*, std::uint16_t>> g_muted;
+		void MuteImprove(bool a_mute)
+		{
+			if (!a_mute) {
+				for (auto& [d, att] : g_muted) {
+					d->soundCharacteristics.staticAttenuation = att;
+				}
+				g_muted.clear();
+				return;
+			}
+			if (!g_muted.empty()) {
+				return;
+			}
+			std::vector<RE::BSResource::ID> ids;
+			for (const char* f : { "ui_smithing_improveweapon_01.wav", "ui_smithing_improveweapon_02.wav", "ui_improveweapon.wav" }) {
+				const std::string sub = std::string(f).rfind("ui_improve", 0) == 0 ? "sound\\fx\\ui\\smithing\\" : "sound\\fx\\ui\\smithing\\";
+				for (const auto& pre : { std::string(), std::string("data\\") }) {
+					RE::BSResource::ID id;
+					id.GenerateFromPath((pre + sub + f).c_str());
+					ids.push_back(id);
+				}
+			}
+			auto* dh = RE::TESDataHandler::GetSingleton();
+			if (!dh) {
+				return;
+			}
+			for (auto* form : dh->GetFormArray<RE::BGSSoundDescriptorForm>()) {
+				auto* def = form ? skyrim_cast<RE::BGSStandardSoundDef*>(form->soundDescriptor) : nullptr;
+				if (!def) {
+					continue;
+				}
+				for (const auto& sf : def->soundFiles) {
+					bool hit = false;
+					for (const auto& id : ids) {
+						hit |= sf.file == id.file && sf.dir == id.dir && std::memcmp(sf.ext, id.ext, 4) == 0;
+					}
+					if (hit) {
+						g_muted.emplace_back(def, def->soundCharacteristics.staticAttenuation);
+						def->soundCharacteristics.staticAttenuation = 10000;  // -100 dB
+						break;
+					}
+				}
+			}
+			spdlog::info("The game's improve chime: {} sound form(s) hushed while at the grindstone", g_muted.size());
+		}
+
 		// While a crafting menu is open: once it's the grindstone's, a few times a second on the main thread, look for the
 		// weapon it just improved (its improvement level changed in the pack). A little thread of our own asks for each
 		// look (a task that queued itself again would run without end within one frame: the game froze).
@@ -382,6 +436,7 @@ namespace Grind
 					std::lock_guard lk(g_mtx);
 					Snapshot();
 					g_atWheel = true;
+					MuteImprove(true);
 					spdlog::info("At the grindstone: {} weapons watched", g_snap.size());
 				}
 			} else {
@@ -426,6 +481,7 @@ namespace Grind
 					} else {
 						g_inCrafting = false;
 						g_atWheel = false;
+						SKSE::GetTaskInterface()->AddTask([] { MuteImprove(false); });
 					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -617,6 +673,9 @@ namespace Grind
 			g_toast.clear();
 			g_hint.clear();
 			g_hintCD.clear();
+			g_seen.clear();
+			g_pressedOnce = false;
+			g_flash = 0.0;
 			g_trans = false;
 			g_inspect = 0.0;
 			g_push = 0.0;
@@ -686,7 +745,7 @@ namespace Grind
 			g_phase = Config::Get().ask ? Phase::Ask : Phase::Working;
 			g_phaseAt = g_clock;
 			if (g_phase == Phase::Working) {
-				Audio::Play({ "ui_equip", 0.8f });
+				GameSound::Play(GameSound::kOpen, 0.8f * kPV);
 			}
 		}
 
@@ -700,8 +759,8 @@ namespace Grind
 			g_work->Turn();
 			g_trans = true;
 			g_transT = 0.0;
-			GameSound::Play(GameSound::kTake, 0.45f, 1.1f);
-			Hint("turn", g_bt ? Tr("The head turns to the next face.") : Tr("The blade turns over to its other edge."), true);
+			GameSound::Play(GameSound::kTake, 0.8f * kPV);  // (the preview's clank)
+			HintKey(g_bt ? "other-face" : "other-edge", true);
 		}
 
 		void Finish()
@@ -713,7 +772,7 @@ namespace Grind
 			g_phase = Phase::Reading;
 			g_readAt = g_clock;
 			g_lmb = g_rmb = false;
-			Hint("read", Tr("Held up to the firelight."), true);
+			HintKey("read", true);
 			// what it's worth: the game's own, a tier more for a full job (past Legendary, more again), a tier less if blued
 			const auto& cfg = Config::Get();
 			float       delta = 0.0f;
@@ -902,7 +961,8 @@ namespace Grind
 				const double l2 = std::max(1e-6, d.Dot(d));
 				lk.cookAxis[0] = static_cast<float>(d.x / l2), lk.cookAxis[1] = static_cast<float>(d.y / l2), lk.cookAxis[2] = static_cast<float>(d.z / l2);
 				lk.cookRef[0] = static_cast<float>(a.x), lk.cookRef[1] = static_cast<float>(a.y), lk.cookRef[2] = static_cast<float>(a.z);
-				lk.emissive[0] = lk.emissive[1] = lk.emissive[2] = 0.0f;
+				const float gl = static_cast<float>(g_flash * 0.35);  // a glint when it comes keen
+				lk.emissive[0] = gl, lk.emissive[1] = gl * 0.92f, lk.emissive[2] = gl * 0.8f;
 			} else if (g_bt) {
 				const auto& f = g_bt->faces[g_bt->face];
 				const double h = f.lost ? 0.9 : f.heat;
@@ -921,35 +981,89 @@ namespace Grind
 		}
 
 		// ---------------------------------------------------------------- each frame
+		struct PadNames
+		{
+			const char *a, *b, *x, *y, *lb, *rb, *lt, *rt, *menu, *view;
+		};
+		const PadNames& Pad()
+		{
+			static const PadNames kXbox{ "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Menu", "View" };
+			static const PadNames kPs{ "Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Options", "Share" };
+			return Config::Get().padStyle == 1 ? kPs : kXbox;
+		}
+
+		// the preview's hint lines (<em> is ember); the controller's where they differ
+		std::string HintText(const std::string& a_key)
+		{
+			const bool pad = Overlay::UsingPad();
+			const auto& p = Pad();
+			if (a_key == "start") return pad ? TrF("Hold <em>{}</em> to spin the stone.", p.a) : Tr("Hold <em>Space</em> to spin the stone.");
+			if (a_key == "slow") return pad ? TrF("The stone has slowed. Hold <em>{}</em> to keep it spinning.", p.a) : Tr("The stone has slowed. Hold <em>Space</em> to keep it spinning.");
+			if (a_key == "idle") return pad ? TrF("Squeeze <em>{}</em> to press the blade to the stone. The stick slides and angles it.", p.rt)
+				                            : Tr("Press the blade to the stone with the left mouse button. Move the mouse left and right to slide it, up and down to angle it.");
+			if (a_key == "grind") return pad ? Tr("Push the stick up and down to change the angle. Watch the sparks.") : Tr("Move the mouse up and down to change the angle. Watch the sparks.");
+			if (a_key == "grind-blunt") return Tr("Hold the face <em>square</em> to the stone: keep the gauge in the middle. Rocking it rounds the face over.");
+			if (a_key == "warm") return Tr("The steel is turning straw-coloured. Keep the blade moving.");
+			if (a_key == "lost") return Tr("Blued. That stretch has lost its temper: it will still take an edge, but won't hold it.");
+			if (a_key == "all-done") return Tr("Both edges are keen. Let's see it in the firelight.");
+			if (a_key == "all-done-blunt") return Tr("Every face dressed.");
+			if (a_key == "other-edge") return Tr("The blade turns over to its other edge.");
+			if (a_key == "other-face") return Tr("The head turns to the next face.");
+			if (a_key == "read") return Tr("Held up to the firelight.");
+			if (a_key == "one-edge") return TrF("An axe has one bit. Flip it with <em>[{}]</em> to grind the other face.", pad ? p.y : "F");
+			return {};
+		}
+		std::set<std::string> g_seen;
+		void HintKey(const std::string& a_key, bool a_force = false)
+		{
+			const auto t = HintText(a_key);
+			if (t.empty()) {
+				return;
+			}
+			g_seen.insert(a_key);
+			Hint(a_key.c_str(), t, a_force);
+		}
+		void HintOnce(const std::string& a_key)
+		{
+			if (!g_seen.count(a_key)) {
+				HintKey(a_key, true);
+			}
+		}
+
+		// the sounds, as the preview plays them: the game's grindstone loops (the pedal while you pump, the grind while
+		// it bites), the blade's shing when an edge comes keen, the ring of a face, the fail when it blues
 		void Sounds()
 		{
 			if (!g_work) {
 				return;
 			}
 			const auto&  st = g_work->stone;
-			const double sf = st.SpeedFactor();
-			GameSound::Loop("pedal", GameSound::kPedal, static_cast<float>(st.omega > 0.5 ? std::min(1.0, st.omega / 7.3) * 0.7 : 0.0), static_cast<float>(0.7 + 0.4 * sf));
-			GameSound::Loop("grind", GameSound::kGrind, static_cast<float>(g_work->contact ? g_work->press * std::min(1.0, sf) : 0.0), static_cast<float>(0.85 + 0.3 * sf));
+			const double sp = Clamp(st.omega / he::Stone::kSpin, 0, 1.3);
+			const bool   treadle = (g_phase == Phase::Working || g_phase == Phase::Ask) && Overlay::KeyHeld(0x39);
+			GameSound::Loop("pedal", GameSound::kPedal, kPV * static_cast<float>(treadle ? 0.7 : std::min(0.25, sp * 0.25)), static_cast<float>(Clamp(0.6 + 0.45 * sp, 0.5, 1.2)));
+			const double grind = g_work->contact ? g_work->press * std::min(1.0, st.SpeedFactor()) : 0.0;
+			GameSound::Loop("grind", GameSound::kGrind, kPV * static_cast<float>(grind), static_cast<float>(Clamp(0.75 + 0.3 * sp, 0.6, 1.2)));
 			const auto& ev = g_work->ev;
-			if (ev.thunk) {
-				Audio::Take("thunk_", 0.25f);
-			}
 			if (ev.spotDone) {
-				Audio::Take("ting_", 0.35f);
+				g_flash = std::max(g_flash, 0.6);  // (the preview: a glint where it came keen)
 			}
 			if (ev.edgeDone) {
-				GameSound::Play(GameSound::kShing, 0.7f);
-				g_shake = std::max(g_shake, 0.4);
+				GameSound::Play(GameSound::kShing, 0.9f * kPV);
+				g_flash = 1.0;
+				g_shake = std::max(g_shake, 0.75);
 			}
 			if (ev.faceDone) {
-				Audio::Take("ting_", 0.45f);
-				GameSound::Play(GameSound::kTake, 0.5f, 0.9f);
-				g_shake = std::max(g_shake, 0.3);
+				Audio::Play({ "ting_0", kPV, 0.45f });
+				GameSound::Play(GameSound::kTake, 0.5f * kPV, 0.9f);
+				g_shake = std::max(g_shake, 0.6);
 			}
 			if (ev.blued) {
-				GameSound::Play(GameSound::kFail, 0.6f);
-				Hint("lost", g_bt ? Tr("Blued. That face has lost its temper: it will dent again at the first hard blow.")
-				                  : Tr("Blued. That stretch has lost its temper: it will still take an edge, but won't hold it."), true);
+				static double s_failAt = -10.0;
+				if (g_clock - s_failAt > 3.0) {
+					GameSound::Play(GameSound::kFail, 0.6f * kPV);
+					s_failAt = g_clock;
+				}
+				HintKey("lost", true);
 			}
 		}
 
@@ -958,33 +1072,21 @@ namespace Grind
 			if (!g_work) {
 				return;
 			}
-			const auto& st = g_work->stone;
-			if (st.omega < 0.5 && g_clock - g_phaseAt > 0.6) {
-				Hint("start", Tr("Hold Space to pump the treadle and spin the stone."));
+			const double since = g_clock - g_phaseAt;
+			if (since > 0.4 && !g_seen.count("start")) {
+				HintKey("start", true);
 			}
-			if (st.omega > 9.3) {
-				Hint("fast", Tr("The wheel is racing and the steel heats fast. Ease off the treadle."));
-			}
-			if (g_work->HeatHere() > 0.5) {
-				Hint("warm", g_bt ? Tr("The face is turning straw-coloured. Lift it off, or pour water on the stone (W).")
-				                  : Tr("The steel is turning straw-coloured. Keep the blade moving, or pour water on the stone (W)."));
-			}
-			if (g_work->contact && st.omega < 3.0 && g_work->press > 0.5) {
-				Hint("slow", Tr("The stone has slowed. Keep pumping the treadle."));
+			if (since > 7.0 && !g_pressedOnce) {
+				HintOnce("idle");
 			}
 			if (g_work->contact) {
-				if (g_bl) {
-					const double tol = g_work->Legendary() ? 5.0 : 8.0;
-					if (g_work->angleErr > tol) {
-						Hint("steep", Tr("Too steep. Short red sparks mean you're rolling the edge over."));
-					} else if (g_work->angleErr < -tol) {
-						Hint("shallow", Tr("Too flat. You're scratching the face and missing the edge."));
-					} else {
-						Hint("good", Tr("That's the angle: a long golden tail of sparks."));
-					}
-				} else if (std::abs(g_work->angleErr) > (g_work->Legendary() ? 3.0 : 5.0)) {
-					Hint("rock", Tr("Rocked on the stone: the face is rounding over. Keep it square."));
+				HintOnce(g_bt ? "grind-blunt" : "grind");
+				if (g_work->stone.omega < 3 && g_work->press > 0.5) {
+					HintKey("slow");
 				}
+			}
+			if (g_work->HeatHere() > 0.5) {
+				HintKey("warm");
 			}
 		}
 
@@ -997,6 +1099,8 @@ namespace Grind
 			in.mx = g_mx, in.my = g_my;
 			const bool working = g_phase == Phase::Working && !g_help && !g_confirm && !g_trans && g_inspect < 0.05 && !g_inspectHold;
 			in.press = working ? (g_lmb ? 1.0 : g_rmb ? 0.3 : 0.0) : 0.0;
+			g_pressedOnce |= in.press > 0.0;
+			g_flash *= std::exp(-a_dt * 3.2);
 			in.treadle = (g_phase == Phase::Working || g_phase == Phase::Ask) && Overlay::KeyHeld(0x39);
 			in.water = g_phase == Phase::Working && Overlay::KeyHeld(0x11);
 			// a few small steps a frame: the edge's spots are narrow
@@ -1011,7 +1115,7 @@ namespace Grind
 					Turn();
 				}
 				if (g_work->ev.allDone) {
-					Hint("done", g_bt ? Tr("Every face dressed.") : Tr("Every edge is keen. Let's see it in the firelight."), true);
+					HintKey(g_bt ? "all-done-blunt" : "all-done", true);
 					Finish();
 				}
 				Hints();
@@ -1095,7 +1199,7 @@ namespace Grind
 					if (g_phase == Phase::Ask) {
 						g_phase = Phase::Working;
 						g_phaseAt = g_clock;
-						Audio::Play({ "ui_equip", 0.8f });
+						GameSound::Play(GameSound::kOpen, 0.8f * kPV);
 						spdlog::info("Sharpening {} by hand", g_job.name);
 					}
 					break;
@@ -1120,6 +1224,7 @@ namespace Grind
 					break;
 				case Act::Done:
 					if (g_phase == Phase::Result) {
+						Apply();
 						CloseWork();
 						return;
 					}
@@ -1128,7 +1233,7 @@ namespace Grind
 					}
 					break;
 				case Act::Help:
-					g_help = !g_help;
+					break;  // (no help card: the preview's hints say it)
 					break;
 				case Act::Turn:
 					if (g_phase == Phase::Working) {
@@ -1137,6 +1242,12 @@ namespace Grind
 					break;
 				case Act::View:
 					g_view = 1 - g_view;
+					break;
+				case Act::Again:  // keep working: back to the stone (nothing is set until Finished)
+					if (g_phase == Phase::Result) {
+						g_phase = Phase::Working;
+						g_phaseAt = g_clock;
+					}
 					break;
 				}
 			}
@@ -1171,9 +1282,6 @@ namespace Grind
 				case 0x21:  // F
 					Post(Act::Turn);
 					break;
-				case 0x23:  // H
-					Post(Act::Help);
-					break;
 				case 0x2E:  // C
 					Post(Act::View);
 					break;
@@ -1200,83 +1308,169 @@ namespace Grind
 			}
 		}
 
-		// ---------------------------------------------------------------- the interface
-		struct PadNames
+		// ---------------------------------------------------------------- the interface: the preview's HUD, 1:1
+		// soot black, bone-white text, one ember orange; Barlow Condensed; thin-ruled bands that fade at their ends
+		constexpr ImU32 kInkC = IM_COL32(235, 229, 214, 255);
+		constexpr ImU32 kDimC = IM_COL32(166, 159, 143, 255);
+		constexpr ImU32 kEmber = IM_COL32(255, 179, 90, 255);
+		constexpr ImU32 kOk = IM_COL32(159, 211, 138, 255);
+		constexpr ImU32 kBad = IM_COL32(255, 122, 92, 255);
+		constexpr ImU32 kGoodT = IM_COL32(191, 240, 168, 255);
+		constexpr ImU32 kBadT = IM_COL32(255, 106, 76, 255);
+		constexpr ImU32 kLegend = IM_COL32(232, 207, 122, 255);
+		constexpr ImU32 kSure = IM_COL32(207, 224, 176, 255);
+
+		// a black band that fades at its ends, hairlines above and below that fade too (Skyrim's menu framing)
+		void Band(ImDrawList* a_dl, ImVec2 a_a, ImVec2 a_b)
 		{
-			const char *a, *b, *x, *y, *lb, *rb, *lt, *rt, *back;
-		};
-		const PadNames& Pad()
-		{
-			static const PadNames kXbox{ "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View" };
-			static const PadNames kPs{ "Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Share" };
-			return Config::Get().padStyle == 1 ? kPs : kXbox;
-		}
-		std::string PadWords(std::string a_s)
-		{
-			if (!Overlay::UsingPad()) {
-				return a_s;
+			const float w = a_b.x - a_a.x, e = w * 0.14f;
+			const ImU32 c0 = IM_COL32(0, 0, 0, 0), c1 = IM_COL32(0, 0, 0, 199);
+			a_dl->AddRectFilledMultiColor(a_a, ImVec2(a_a.x + e, a_b.y), c0, c1, c1, c0);
+			a_dl->AddRectFilled(ImVec2(a_a.x + e, a_a.y), ImVec2(a_b.x - e, a_b.y), c1);
+			a_dl->AddRectFilledMultiColor(ImVec2(a_b.x - e, a_a.y), a_b, c1, c0, c0, c1);
+			const ImU32 l0 = IM_COL32(235, 229, 214, 0), l1 = IM_COL32(235, 229, 214, 153);
+			for (const float y : { a_a.y, a_b.y - 1.0f }) {
+				const float h = (std::max)(1.0f, g_ui);
+				a_dl->AddRectFilledMultiColor(ImVec2(a_a.x, y), ImVec2(a_a.x + w * 0.22f, y + h), l0, l1, l1, l0);
+				a_dl->AddRectFilled(ImVec2(a_a.x + w * 0.22f, y), ImVec2(a_b.x - w * 0.22f, y + h), l1);
+				a_dl->AddRectFilledMultiColor(ImVec2(a_b.x - w * 0.22f, y), ImVec2(a_b.x, y + h), l1, l0, l0, l1);
 			}
-			const auto& p = Pad();
-			auto        swap = [&](const std::string& from, const std::string& to) {
-                for (std::size_t at = a_s.find(from); at != std::string::npos; at = a_s.find(from, at + to.size())) {
-                    a_s.replace(at, from.size(), to);
-                }
+		}
+
+		// text with a soft dark shadow under it (the preview's text-shadow)
+		void ShText(ImDrawList* a_dl, ImFont* a_f, ImVec2 a_p, ImU32 a_c, const std::string& a_s)
+		{
+			a_dl->AddText(a_f, a_f->FontSize, ImVec2(a_p.x, a_p.y + S(2)), IM_COL32(0, 0, 0, 170), a_s.c_str());
+			a_dl->AddText(a_f, a_f->FontSize, a_p, a_c, a_s.c_str());
+		}
+		float TW(ImFont* a_f, const std::string& a_s) { return a_f->CalcTextSizeA(a_f->FontSize, FLT_MAX, 0.0f, a_s.c_str()).x; }
+
+		// a line with <em>...</em> (ember) and <b>...</b> (a colour of its own) runs, centred
+		void RichC(ImDrawList* a_dl, ImFont* a_f, float a_cx, float a_y, ImU32 a_c, ImU32 a_em, const std::string& a_s, bool a_shadow = true)
+		{
+			struct Run
+			{
+				std::string t;
+				ImU32       c;
 			};
-			swap("Hold Space", TrF("Hold {}", p.a));
-			swap("(W)", fmt::format("({})", p.rb));
-			swap("Space", p.a);
-			return a_s;
-		}
-
-		bool MenuBtnInk(const char* a_id, const std::string& a_label, float a_cx, float a_y)
-		{
-			auto*       dl = ImGui::GetWindowDrawList();
-			const float w = Measure(F.bookSC, a_label, 0.04f) + S(40), h = F.bookSC->FontSize + S(8);
-			bool        hov = false;
-			const bool  r = Clicked(a_id, ImVec2(a_cx - w * 0.5f, a_y), ImVec2(a_cx + w * 0.5f, a_y + h), &hov, true);
-			const ImU32 c = hov ? kRubric : kInk;
-			if (hov) {
-				Diamond(dl, ImVec2(a_cx - w * 0.5f + S(6), a_y + h * 0.5f), S(4), kRubric, 0);
-				Diamond(dl, ImVec2(a_cx + w * 0.5f - S(6), a_y + h * 0.5f), S(4), kRubric, 0);
+			std::vector<Run> runs;
+			std::size_t      i = 0;
+			ImU32            cur = a_c;
+			std::string      buf;
+			while (i < a_s.size()) {
+				if (a_s.compare(i, 4, "<em>") == 0 || a_s.compare(i, 3, "<b>") == 0) {
+					runs.push_back({ buf, cur });
+					buf.clear();
+					cur = a_em;
+					i += a_s[i + 1] == 'e' ? 4 : 3;
+				} else if (a_s.compare(i, 5, "</em>") == 0 || a_s.compare(i, 4, "</b>") == 0) {
+					runs.push_back({ buf, cur });
+					buf.clear();
+					cur = a_c;
+					i += a_s[i + 2] == 'e' ? 5 : 4;
+				} else {
+					buf += a_s[i++];
+				}
 			}
-			TextC(dl, F.bookSC, a_cx, a_y + S(3), c, a_label, 0.04f);
-			return r;
-		}
-
-		void AskCard(float W, float H)
-		{
-			const float  w = S(540), h = S(300);
-			const ImVec2 pos(W * 0.5f - w * 0.5f, H * 0.5f - h * 0.5f);
-			BeginArea("##ask", pos, ImVec2(w, h));
-			auto* dl = ImGui::GetWindowDrawList();
-			Sheet(dl, pos, ImVec2(w, h), 1);
-			float y = pos.y + S(28);
-			TextC(dl, F.bookSC, pos.x + w * 0.5f, y, kInk, g_job.name);
-			y += S(42);
-			TextC(dl, F.bookIt, pos.x + w * 0.5f, y, kInkSoft, TrF("Improved at the grindstone: {}", TierName(TierOf(g_job.h1))));
-			y += S(40);
-			FadeRule(dl, pos.x + S(40), pos.x + w - S(40), y, 0.5f, kInkSoft);
-			y += S(22);
-			if (MenuBtnInk("hand", Tr(g_bt ? "Dress it by Hand" : "Sharpen by Hand"), pos.x + w * 0.5f, y)) {
-				Post(Act::ByHand);
+			runs.push_back({ buf, cur });
+			float w = 0;
+			for (const auto& r : runs) {
+				w += TW(a_f, r.t);
 			}
-			y += S(46);
-			if (MenuBtnInk("quick", Tr("Quick (the game's own)"), pos.x + w * 0.5f, y)) {
-				Post(Act::Quick);
+			float x = a_cx - w * 0.5f;
+			for (const auto& r : runs) {
+				if (a_shadow) {
+					ShText(a_dl, a_f, ImVec2(x, a_y), r.c, r.t);
+				} else {
+					a_dl->AddText(a_f, a_f->FontSize, ImVec2(x, a_y), r.c, r.t.c_str());
+				}
+				x += TW(a_f, r.t);
 			}
-			y += S(46);
-			TextC(dl, F.bookIt, pos.x + w * 0.5f, y, Alpha(kInkSoft, 0.8f), Tr("By hand: a flawless job earns a tier above. Blueing the steel costs one."));
-			ImGui::End();
 		}
 
-		void Bar(ImDrawList* a_dl, float a_x, float a_y, float a_w, float a_h, float a_v, ImU32 a_col)
+		// a bar: dark, a hairline border, filled with a colour (or the heat's gradient)
+		void BarP(ImDrawList* a_dl, float a_x, float a_y, float a_w, float a_h, float a_v, ImU32 a_fill, bool a_heat = false)
 		{
-			a_dl->AddRectFilled(ImVec2(a_x, a_y), ImVec2(a_x + a_w, a_y + a_h), IM_COL32(0, 0, 0, 120), S(2));
-			a_dl->AddRectFilled(ImVec2(a_x, a_y), ImVec2(a_x + a_w * std::clamp(a_v, 0.0f, 1.0f), a_y + a_h), a_col, S(2));
-			a_dl->AddRect(ImVec2(a_x, a_y), ImVec2(a_x + a_w, a_y + a_h), IM_COL32(255, 255, 255, 50), S(2));
+			a_dl->AddRectFilled(ImVec2(a_x, a_y), ImVec2(a_x + a_w, a_y + a_h), IM_COL32(255, 255, 255, 18));
+			const float fw = a_w * std::clamp(a_v, 0.0f, 1.0f);
+			if (a_heat) {
+				// #8a8a8a, #e8cf7a 50%, #b86a2a 66%, #7c4a9a 80%, #4f74c8 - shown up to the fill
+				const float  stops[5] = { 0.0f, 0.5f, 0.66f, 0.8f, 1.0f };
+				const ImU32  cols[5] = { IM_COL32(138, 138, 138, 255), IM_COL32(232, 207, 122, 255), IM_COL32(184, 106, 42, 255), IM_COL32(124, 74, 154, 255), IM_COL32(79, 116, 200, 255) };
+				for (int k = 0; k < 4; ++k) {
+					const float x0 = a_x + a_w * stops[k], x1 = a_x + a_w * stops[k + 1];
+					const float cx1 = (std::min)(x1, a_x + fw);
+					if (cx1 <= x0) {
+						break;
+					}
+					const float t = (cx1 - x0) / (x1 - x0);
+					const ImVec4 c0 = ImGui::ColorConvertU32ToFloat4(cols[k]), c1v = ImGui::ColorConvertU32ToFloat4(cols[k + 1]);
+					const ImU32  c1 = ImGui::ColorConvertFloat4ToU32(ImVec4(c0.x + (c1v.x - c0.x) * t, c0.y + (c1v.y - c0.y) * t, c0.z + (c1v.z - c0.z) * t, 1.0f));
+					a_dl->AddRectFilledMultiColor(ImVec2(x0, a_y), ImVec2(cx1, a_y + a_h), cols[k], c1, c1, cols[k]);
+				}
+			} else if (fw > 0.5f) {
+				a_dl->AddRectFilled(ImVec2(a_x, a_y), ImVec2(a_x + fw, a_y + a_h), a_fill);
+			}
+			a_dl->AddRect(ImVec2(a_x, a_y), ImVec2(a_x + a_w, a_y + a_h), IM_COL32(255, 255, 255, 31));
 		}
 
-		// the bottom panel: how far along, the heat, each edge (face), the Legendary note
+		// ---- #ang: the angle (blades) or the square (heads), up top; not for Epic and Legendary work
+		void Gauge(float W, float /*H*/)
+		{
+			if (!g_work || g_work->skill >= 4) {
+				return;
+			}
+			const float a = static_cast<float>(1.0 - g_inspect);
+			if (a < 0.02f) {
+				return;
+			}
+			auto*       dl = ImGui::GetBackgroundDrawList();
+			const bool  pad = Overlay::UsingPad();
+			const float w = (std::min)(S(460), W * 0.9f), x0 = W * 0.5f - w * 0.5f, y0 = S(70);
+			const float h = S(8) + F.g34->FontSize * 1.05f + S(8) + S(22) + S(4) + F.g17->FontSize * 1.45f + S(10);
+			Band(dl, ImVec2(x0, y0), ImVec2(x0 + w, y0 + h));
+			std::string t, sub;
+			ImU32       tc;
+			double      needle, z0, zw;
+			const double er = g_work->angleErr;
+			if (g_bt) {
+				const double te = er, ab = std::abs(te);
+				t = ab <= 2 ? Tr("Square to the stone") : ab <= 5 ? (te > 0 ? Tr("Tipping forward") : Tr("Tipping back")) : Tr("Rocking: you're rounding the face");
+				tc = ab <= 2 ? kGoodT : ab <= 5 ? kEmber : kBadT;
+				sub = ab > 2 ? (te > 0 ? Tr(pad ? "push the stick up" : "move the mouse up") : Tr(pad ? "push the stick down" : "move the mouse down"))
+				             : g_work->contact ? (g_bt->faces[g_bt->face].done ? Tr("orange sparks: this face is dressed") : Tr("white sparks: grinding the dents out, hold it square"))
+				                               : Tr("press the face to the stone");
+				needle = Clamp((te + 15) / 30, 0, 1), z0 = 13.0 / 30, zw = 4.0 / 30;
+			} else {
+				t = er > 8 ? Tr("Too steep") : er < -8 ? Tr("Too shallow") : er > 4 ? Tr("A little steep") : er < -4 ? Tr("A little shallow") : Tr("Good angle");
+				tc = std::abs(er) <= 4 ? kGoodT : std::abs(er) <= 8 ? kEmber : kBadT;
+				const int    ci = static_cast<int>(Clamp(std::round(g_bl->u * he::kSpots - 0.5), 0, he::kSpots - 1));
+				const bool   done = g_bl->Keen(g_bl->edge, ci) > 0.93;
+				sub = er > 4 ? Tr(pad ? "push the stick down" : "move the mouse down") : er < -4 ? Tr(pad ? "push the stick up" : "move the mouse up")
+				             : g_work->contact ? (done ? Tr("orange sparks: this spot is sharp, move along") : Tr("white sparks: sharpening, keep the blade moving"))
+				                               : Tr("press the blade to the stone");
+				const double av = g_bl->alpha / kDeg;
+				needle = Clamp((av - 4) / 41, 0, 1), z0 = (g_blade.ideal - 4 - 4) / 41, zw = 8.0 / 41;
+			}
+			float y = y0 + S(8);
+			RichC(dl, F.g34, W * 0.5f, y, Alpha(tc, a), Alpha(tc, a), t);
+			y += F.g34->FontSize * 1.05f + S(8);
+			// the gauge: an end label either side of the track
+			const float ew = S(52), gap = S(10), tx0 = x0 + S(18) + ew + gap, tx1 = x0 + w - S(18) - ew - gap, th = S(12);
+			dl->AddText(F.g14, F.g14->FontSize, ImVec2(x0 + S(18), y + (th - F.g14->FontSize) * 0.5f), Alpha(kDimC, a), Tr(g_bt ? "tilted back" : "shallow").c_str());
+			dl->AddText(F.g14, F.g14->FontSize, ImVec2(tx1 + gap, y + (th - F.g14->FontSize) * 0.5f), Alpha(kDimC, a), Tr(g_bt ? "tilted fwd" : "steep").c_str());
+			dl->AddRectFilled(ImVec2(tx0, y), ImVec2(tx1, y + th), IM_COL32(0, 0, 0, static_cast<int>(140 * a)));
+			dl->AddRectFilled(ImVec2(tx0 + (tx1 - tx0) * static_cast<float>(z0), y), ImVec2(tx0 + (tx1 - tx0) * static_cast<float>(z0 + zw), y + th), IM_COL32(159, 211, 138, static_cast<int>(140 * a)));
+			dl->AddRect(ImVec2(tx0, y), ImVec2(tx1, y + th), IM_COL32(255, 255, 255, static_cast<int>(51 * a)));
+			const float nx = tx0 + (tx1 - tx0) * static_cast<float>(needle);
+			dl->AddRectFilled(ImVec2(nx - S(3), y - S(6)), ImVec2(nx + S(3), y + th + S(6)), IM_COL32(0, 0, 0, static_cast<int>(90 * a)));
+			dl->AddRectFilled(ImVec2(nx - S(2), y - S(6)), ImVec2(nx + S(2), y + th + S(6)), Alpha(IM_COL32(255, 255, 255, 255), a));
+			y += th + S(4) + S(8);
+			RichC(dl, F.g17, W * 0.5f, y, Alpha(kInkC, a), Alpha(kInkC, a), sub);
+		}
+
+		// ---- #cond: the bottom panel
+		float g_panelTop = 0.0f;
 		void Panel(float W, float H)
 		{
 			if (!g_work) {
@@ -1284,182 +1478,273 @@ namespace Grind
 			}
 			auto*       dl = ImGui::GetBackgroundDrawList();
 			const bool  legend = g_work->skill >= 4;
-			const float w = S(480), x = W * 0.5f - w * 0.5f;
-			const int   lines = 2 + (legend ? 1 : 0);
-			const float h = S(18) + S(30) * 2 + S(24) * lines;
-			const float y0 = H - S(24) - h;
-			Shadow(dl, ImVec2(x - S(16), y0 - S(8)), ImVec2(x + w + S(16), y0 + h + S(8)), S(12), 0.6f);
-			float       y = y0 + S(8);
+			const float w = (std::min)(S(460), W * 0.86f), x0 = W * 0.5f - w * 0.5f, padX = S(16);
+			const float rowH = S(7) + S(20) + S(7), subH = S(20);
+			const int   subs = 2 + (legend ? 1 : 0);
+			const float h = S(10) + rowH * 2 + subH * subs + S(10), y0 = H - S(18) - h;
+			g_panelTop = y0;
+			Band(dl, ImVec2(x0, y0), ImVec2(x0 + w, y0 + h));
+			float       y = y0 + S(10) + S(7);
+			const float lx = x0 + padX, bx = lx + S(74) + S(10), vx = x0 + w - padX - S(60), bw = vx - S(10) - bx;
 			const float k = static_cast<float>(g_work->Sharpness());
-			Text(dl, F.sans, ImVec2(x, y), kGrey, Upper(Tr(g_bt ? "Dressed" : "Sharpness")), 0.12f);
-			Bar(dl, x + S(120), y + S(4), w - S(180), S(12), k, IM_COL32(236, 230, 214, 230));
-			Text(dl, F.sans, ImVec2(x + w - S(50), y), kWhite, fmt::format("{}%", static_cast<int>(std::round(k * 100))), 0.0f);
-			y += S(30);
+			dl->AddText(F.g15, F.g15->FontSize, ImVec2(lx, y + (S(20) - F.g15->FontSize) * 0.5f), kDimC, Tr(g_bt ? "Dressed" : "Sharpness").c_str());
+			BarP(dl, bx, y + S(3), bw, S(14), k, kInkC);
+			{
+				const std::string v = fmt::format("{}%", static_cast<int>(std::round(k * 100)));
+				dl->AddText(F.g15, F.g15->FontSize, ImVec2(vx + S(60) - TW(F.g15, v), y + (S(20) - F.g15->FontSize) * 0.5f), kInkC, v.c_str());
+			}
+			y += rowH;
 			const double hm = g_work->HeatHere();
 			const char*  hl = hm < 0.32 ? N_("cool") : hm < 0.5 ? N_("warm") : hm < 0.6 ? N_("straw") : hm < 0.72 ? N_("bronze") : hm < 0.84 ? N_("purple") : N_("blue");
-			Text(dl, F.sans, ImVec2(x, y), kGrey, Upper(Tr("Heat")), 0.12f);
-			const ImU32 hc = hm < 0.5 ? IM_COL32(200, 160, 110, 220) : hm < 0.72 ? IM_COL32(220, 140, 60, 230) : IM_COL32(120, 140, 230, 230);
-			Bar(dl, x + S(120), y + S(4), w - S(180), S(12), static_cast<float>(hm / 0.86), hc);
-			Text(dl, F.sans, ImVec2(x + w - S(50), y), kWhite, Tr(hl), 0.0f);
-			y += S(30);
+			dl->AddText(F.g15, F.g15->FontSize, ImVec2(lx, y + (S(20) - F.g15->FontSize) * 0.5f), kDimC, Tr("Heat").c_str());
+			BarP(dl, bx, y + S(5), bw, S(10), static_cast<float>(Clamp(hm / 0.86, 0, 1)), kInkC, true);
+			{
+				const std::string v = Tr(hl);
+				dl->AddText(F.g15, F.g15->FontSize, ImVec2(vx + S(60) - TW(F.g15, v), y + (S(20) - F.g15->FontSize) * 0.5f), kInkC, v.c_str());
+			}
+			y += rowH;
+			// each edge (face), and F to turn
 			std::string line;
+			const bool  pad = Overlay::UsingPad();
 			if (g_bl) {
-				for (int e = 0; e < g_bl->Count(); ++e) {
-					const double bl = g_bl->BluedShare(e);
-					if (!line.empty()) {
-						line += "   ·   ";
-					}
-					line += fmt::format("{}{} {}: {}%", e == g_bl->edge && g_bl->Count() > 1 ? "> " : "", Tr("Edge"), g_bl->Count() > 1 ? std::to_string(e + 1) : "",
-						static_cast<int>(std::round(g_bl->MeanKeen(e) * 100)));
-					if (bl > 0) {
-						line += TrF(" ({}% blued)", std::max(1, static_cast<int>(std::round(bl * 100))));
-					}
-				}
+				auto bl = [&](int i) {
+					const double f = g_bl->BluedShare(i);
+					return f > 0 ? TrF(" ({}% blued)", std::max(1, static_cast<int>(std::round(f * 100)))) : std::string();
+				};
 				if (g_bl->Count() > 1) {
-					line += "   ·   " + PadWords(TrF("{} to turn the blade", Overlay::UsingPad() ? Pad().y : "F"));
+					for (int i = 0; i < 2; ++i) {
+						line += fmt::format("{}{}{}", i == g_bl->edge ? "\xe2\x96\xb8 " : "", TrF("Edge {}: {}%", i + 1, static_cast<int>(std::round(g_bl->MeanKeen(i) * 100))), bl(i));
+						line += "   \xc2\xb7   ";
+					}
+					line += TrF("{} to turn the blade", pad ? Pad().y : "F");
+				} else if (!bl(0).empty()) {
+					line = Tr("Edge") + bl(0);
 				}
 			} else {
 				for (int i = 0; i < g_bt->Count(); ++i) {
 					const auto& f = g_bt->faces[i];
-					if (!line.empty()) {
-						line += "   ·   ";
-					}
-					const std::string nm = g_head.mace ? TrF("Flange {}", i + 1) : g_head.faces[i].type == "face" ? (i == 0 ? Tr("Face") : Tr("Back face")) : Tr("Spike");
-					line += fmt::format("{}{}: {}{}", i == g_bt->face ? "> " : "", nm, f.done ? Tr("done") : fmt::format("{}%", static_cast<int>(std::round(g_bt->Progress(i) * 100))),
+					const std::string nm = g_head.mace ? TrF("Flange {}", i + 1) : g_head.faces[i].type == "face" ? (g_bt->Count() > 1 && i > 0 && g_head.faces[0].type == "face" ? Tr("Back face") : Tr("Face")) : Tr("Spike");
+					line += fmt::format("{}{}: {}{}", i == g_bt->face ? "\xe2\x96\xb8 " : "", nm, f.done ? std::string("\xe2\x9c\x93") : fmt::format("{}%", static_cast<int>(std::round(g_bt->Progress(i) * 100))),
 						f.round > 0.2 ? Tr(" (rounded)") : "");
+					line += "   \xc2\xb7   ";
 				}
-				if (g_bt->Count() > 1) {
-					line += "   ·   " + TrF("{} for the next", Overlay::UsingPad() ? Pad().y : "F");
+				line += g_bt->Count() > 1 ? TrF("{} for the next", pad ? Pad().y : "F") : std::string();
+			}
+			RichC(dl, F.g14, W * 0.5f, y + (subH - F.g14->FontSize) * 0.5f, kDimC, kDimC, line, false);
+			y += subH;
+			// the edge check
+			std::string chk;
+			ImU32       cc = kSure;
+			if (g_bt) {
+				std::string what;
+				if (g_head.mace) {
+					what = TrF("{} flanges", g_head.faces.size());
+				} else {
+					for (std::size_t i = 0; i < g_head.faces.size(); ++i) {
+						what += (i ? " + " : "") + Tr(g_head.faces[i].type == "face" ? "face" : "spike");
+					}
+				}
+				chk = TrF("Head check: <b>{}</b> to dress", what);
+			} else {
+				const auto&       d = g_blade.decision;
+				const std::string lab = d == "single" ? Tr("single-edged") : d == "axe" ? (g_blade.edges.size() > 1 ? Tr("double-bit axe") : Tr("axe")) : Tr("double-edged");
+				const int         pct = static_cast<int>(std::round(g_blade.conf * 100));
+				if (g_blade.conf >= 0.7) {
+					chk = TrF("Edge check: <b>{}</b>", lab);
+				} else {
+					chk = TrF("Edge check: unsure ({}%), using <b>{}</b>", pct, lab);
+					cc = kLegend;
 				}
 			}
-			TextC(dl, F.tiny, W * 0.5f, y, kGrey, line);
-			y += S(24);
-			TextC(dl, F.tiny, W * 0.5f, y, IM_COL32(200, 190, 170, 200), Tr(g_bt ? "Head check: " : "Edge check: ") + g_log.substr(0, g_log.find('\n')));
+			RichC(dl, F.g14, W * 0.5f, y + (subH - F.g14->FontSize) * 0.5f, IM_COL32(166, 159, 143, 204), cc, chk, false);
+			y += subH;
 			if (legend) {
-				y += S(24);
-				const char* l = g_work->Legendary() ? (g_bt ? N_("Legendary work: no guide, rock it even 3° and it rounds, and only a flawless head goes beyond.")
+				const char* l = g_work->Legendary() ? (g_bt ? N_("Legendary work: no guide, rock it even 3\xc2\xb0 and it rounds, and only a flawless head goes beyond.")
 				                                           : N_("Legendary work: no angle guide, a narrower true angle, and the steel must never blue."))
 				                                    : (g_bt ? N_("Epic work: no guide. Keep it square by feel.") : N_("Epic work: no angle guide. Read the sparks."));
-				TextC(dl, F.tiny, W * 0.5f, y, IM_COL32(232, 207, 122, 255), Tr(l));
+				RichC(dl, F.g14, W * 0.5f, y + (subH - F.g14->FontSize) * 0.5f, kLegend, kLegend, Tr(l), false);
 			}
 		}
 
-		// the angle (blades) or the square (heads), up top: hidden for Epic and Legendary work
-		void Gauge(float W, float /*H*/)
+		// ---- #hint: just above the bottom panel
+		void HintLine(float W, float /*H*/)
 		{
-			if (!g_work || g_work->skill >= 4 || g_inspect > 0.5) {
+			if (!Config::Get().hints || g_hint.empty()) {
 				return;
 			}
-			auto*        dl = ImGui::GetBackgroundDrawList();
-			const double er = g_work->angleErr;
-			const double tol = g_bt ? 5.0 : 8.0, good = g_bt ? 2.0 : 4.0;
-			const char*  t = g_bt ? (std::abs(er) <= good ? N_("Square to the stone") : std::abs(er) <= tol ? N_("A little rocked") : N_("Rocked: rounding it over"))
-			                      : (er > tol ? N_("Too steep") : er < -tol ? N_("Too shallow") : er > good ? N_("A little steep") : er < -good ? N_("A little shallow") : N_("Good angle"));
-			const ImU32 col = std::abs(er) <= good ? IM_COL32(176, 214, 150, 255) : std::abs(er) <= tol ? IM_COL32(232, 207, 122, 255) : IM_COL32(224, 128, 100, 255);
-			const float y = S(40), w = S(300);
-			Shadow(dl, ImVec2(W * 0.5f - w * 0.5f - S(30), y - S(10)), ImVec2(W * 0.5f + w * 0.5f + S(30), y + S(84)), S(12), 0.55f);
-			TextC(dl, F.titleMid, W * 0.5f, y, col, Tr(t), 0.02f, 0.8f);
-			const float by = y + F.titleMid->FontSize + S(10), bx = W * 0.5f - w * 0.5f;
-			dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + w, by + S(8)), IM_COL32(0, 0, 0, 130), S(2));
-			const float span = 25.0f;  // degrees either side
-			const float gz0 = static_cast<float>(0.5 - good / span / 2), gz1 = static_cast<float>(0.5 + good / span / 2);
-			dl->AddRectFilled(ImVec2(bx + w * gz0, by), ImVec2(bx + w * gz1, by + S(8)), IM_COL32(120, 170, 100, 200));
-			const float nx = bx + w * static_cast<float>(Clamp(0.5 + er / span / 2, 0.0, 1.0));
-			dl->AddRectFilled(ImVec2(nx - S(1.5f), by - S(4)), ImVec2(nx + S(1.5f), by + S(12)), kWhite);
-			Text(dl, F.tiny, ImVec2(bx - S(70), by - S(4)), kDim, Tr(g_bt ? "tilted back" : "shallow"));
-			Text(dl, F.tiny, ImVec2(bx + w + S(10), by - S(4)), kDim, Tr(g_bt ? "tilted fwd" : "steep"));
-			TextC(dl, F.tiny, W * 0.5f, by + S(16), kGrey, PadWords(Tr(g_work->contact ? "" : g_bt ? "press the face to the stone" : "press the blade to the stone")));
-		}
-
-		void HintLine(float W, float H)
-		{
-			if (!Config::Get().hints || g_hint.empty() || g_clock - g_hintAt > 4.2) {
+			const double age = g_clock - g_hintAt;
+			if (age > 4.6) {
 				return;
 			}
+			const float a = static_cast<float>(Clamp(age / 0.4, 0, 1) * Clamp((4.6 - age) / 0.4, 0, 1));
 			auto*       dl = ImGui::GetBackgroundDrawList();
-			const auto  h = PadWords(g_hint);
-			const float tw = Measure(F.sans, h, 0.02f);
-			// just above the bottom panel, however tall it's grown
-			const float y = H - S(24) - (S(18) + S(30) * 2 + S(24) * (g_work && g_work->skill >= 4 ? 3 : 2)) - S(44);
-			Shadow(dl, ImVec2(W * 0.5f - tw * 0.5f - S(30), y - S(8)), ImVec2(W * 0.5f + tw * 0.5f + S(30), y + F.sans->FontSize + S(8)), S(12), 0.55f);
-			TextC(dl, F.sans, W * 0.5f, y, kWhite, h, 0.02f, 0.8f);
+			const float y = (g_panelTop > 0 ? g_panelTop : ImGui::GetIO().DisplaySize.y - S(130)) - S(14) - F.g21->FontSize;
+			RichC(dl, F.g21, W * 0.5f, y, Alpha(kInkC, a), Alpha(kEmber, a), g_hint);
 		}
 
+		// ---- #keys: bottom right, a column of what does what
 		void KeyBar(float W, float H)
 		{
 			const bool pad = Overlay::UsingPad();
-			struct Key
-			{
-				std::string key;
-				const char* label;
-				Act         act;
-				bool        click;
-			};
-			std::vector<Key> keys;
+			// a line: words and keys mixed ("Spin the stone [Space] hold")
+			std::vector<std::vector<std::pair<std::string, bool>>> lines;
+			auto L = [&](std::initializer_list<std::pair<std::string, bool>> a_l) { lines.emplace_back(a_l); };
 			if (g_phase == Phase::Working) {
-				keys.push_back({ pad ? Pad().a : "Space", N_("Pump the treadle (hold)"), Act::Help, false });
-				keys.push_back({ pad ? Pad().rt : "LMB", g_bt ? N_("Press the face to the stone") : N_("Press the blade to the stone"), Act::Help, false });
-				if (g_bl) {
-					keys.push_back({ pad ? Pad().lt : "RMB", N_("Feather-light"), Act::Help, false });
+				if (pad) {
+					L({ { Tr("Spin the stone"), false }, { Pad().a, true }, { Tr("hold"), false } });
+					L({ { Tr(g_bt ? "Slide and rock the head" : "Slide and angle the blade"), false }, { Tr("Left stick"), true } });
+					L({ { Tr("Press to the stone"), false }, { Pad().rt, true } });
+					L({ { Tr(g_bt ? "Next face" : "Turn the blade over"), false }, { Pad().y, true }, { "\xc2\xb7 " + Tr("Water"), false }, { Pad().rb, true } });
+					L({ { Tr("Done"), false }, { Pad().menu, true }, { "\xc2\xb7 " + Tr("Stop"), false }, { Pad().b, true } });
+				} else {
+					L({ { Tr("Spin the stone"), false }, { "Space", true }, { Tr("hold"), false } });
+					if (g_bt) {
+						L({ { Tr("Slide and rock the head"), false }, { Tr("Mouse"), true }, { Tr("(up / down: keep it square)"), false } });
+					} else {
+						L({ { Tr("Slide and angle the blade"), false }, { Tr("Mouse"), true } });
+					}
+					L({ { Tr("Press to the stone"), false }, { "LMB", true } });
+					L({ { Tr(g_bt ? "Next face" : "Turn the blade over"), false }, { "F", true }, { "\xc2\xb7 " + Tr("View"), false }, { "C", true }, { "\xc2\xb7 " + Tr("Water"), false }, { "W", true } });
+					L({ { Tr("Done"), false }, { "Enter", true }, { "\xc2\xb7 " + Tr("Stop"), false }, { "Tab", true } });
 				}
-				keys.push_back({ pad ? Pad().rb : "W", N_("Water on the stone (hold)"), Act::Help, false });
-				if (g_work && g_work->Count() > 1) {
-					keys.push_back({ pad ? Pad().y : "F", g_bt ? N_("Next face") : N_("Turn the blade"), Act::Turn, true });
-				}
-				keys.push_back({ pad ? "Up" : "C", N_("View"), Act::View, true });
-				keys.push_back({ pad ? Pad().x : "H", N_("How to"), Act::Help, true });
-				keys.push_back({ "Enter", N_("Done"), Act::Done, true });
-				keys.push_back({ pad ? Pad().b : "Tab", N_("Stop"), Act::Abandon, true });
-			} else if (g_phase == Phase::Ask) {
-				keys.push_back({ "Enter", g_bt ? N_("Dress by hand") : N_("Sharpen by hand"), Act::ByHand, true });
-				keys.push_back({ pad ? Pad().b : "Tab", N_("Quick"), Act::Quick, true });
-			} else if (g_phase == Phase::Result) {
-				keys.push_back({ "Enter", N_("Done"), Act::Done, true });
 			}
-			if (keys.empty()) {
+			if (lines.empty()) {
 				return;
 			}
-			const float rowH = S(30), bottom = H - S(24), right = W - S(30);
-			float       maxw = 0;
-			for (const auto& k : keys) {
-				maxw = std::max(maxw, Measure(F.sans, Upper(Tr(k.label)), 0.1f));
+			auto*       dl = ImGui::GetForegroundDrawList();
+			const float lh = S(22) + S(5), kh = S(22);
+			float       y = H - S(18) - lh * lines.size() + S(5);
+			for (const auto& ln : lines) {
+				float w = 0;
+				for (const auto& [t, key] : ln) {
+					w += key ? (std::max)(S(24), TW(F.g13, t) + S(12)) + S(8) : TW(F.g15, t) + S(8);
+				}
+				float x = W - S(18) - w + S(8);
+				for (const auto& [t, key] : ln) {
+					if (key) {
+						const float kw = (std::max)(S(24), TW(F.g13, t) + S(12));
+						dl->AddRectFilled(ImVec2(x, y), ImVec2(x + kw, y + kh), IM_COL32(0, 0, 0, 115), S(3));
+						dl->AddRect(ImVec2(x, y), ImVec2(x + kw, y + kh), IM_COL32(235, 229, 214, 140), S(3));
+						dl->AddText(F.g13, F.g13->FontSize, ImVec2(x + (kw - TW(F.g13, t)) * 0.5f, y + (kh - F.g13->FontSize) * 0.5f), IM_COL32(255, 255, 255, 255), t.c_str());
+						x += kw + S(8);
+					} else {
+						ShText(dl, F.g15, ImVec2(x, y + (kh - F.g15->FontSize) * 0.5f), kInkC, t);
+						x += TW(F.g15, t) + S(8);
+					}
+				}
+				y += lh;
 			}
-			const float  boxW = maxw + S(80), top = bottom - rowH * keys.size();
-			const ImVec2 area(right - boxW - S(20), top - S(10));
-			BeginArea("##keys", area, ImVec2(W - area.x, H - area.y));
-			auto* dl = ImGui::GetWindowDrawList();
-			dl->AddRectFilledMultiColor(area, ImVec2(W, H), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 150), IM_COL32(0, 0, 0, 150), IM_COL32(0, 0, 0, 0));
-			float y = top;
-			for (std::size_t i = 0; i < keys.size(); ++i) {
-				const auto& k = keys[i];
-				bool        hov = false;
+		}
+
+		// a button as the preview draws them: dark, a hairline border; the primary one ember
+		bool Button(const char* a_id, const std::string& a_label, float a_x, float a_y, bool a_primary, float* a_w = nullptr)
+		{
+			auto*       dl = ImGui::GetWindowDrawList();
+			ImFont*     f = a_primary ? F.g19 : F.g15;
+			const float w = TW(f, a_label) + (a_primary ? S(44) : S(28)), h = a_primary ? S(46) : S(40);
+			if (a_w) {
+				*a_w = w;
+				return false;
+			}
+			bool       hov = false;
+			const bool r = Clicked(a_id, ImVec2(a_x, a_y), ImVec2(a_x + w, a_y + h), &hov, true);
+			if (a_primary) {
+				dl->AddRectFilledMultiColor(ImVec2(a_x, a_y), ImVec2(a_x + w, a_y + h), IM_COL32(58, 36, 20, 255), IM_COL32(58, 36, 20, 255), IM_COL32(34, 21, 12, 255), IM_COL32(34, 21, 12, 255));
+				dl->AddRect(ImVec2(a_x, a_y), ImVec2(a_x + w, a_y + h), hov ? IM_COL32(220, 160, 100, 255) : IM_COL32(168, 112, 60, 255), S(2));
+			} else {
+				dl->AddRectFilled(ImVec2(a_x, a_y), ImVec2(a_x + w, a_y + h), IM_COL32(10, 9, 8, 168), S(2));
+				dl->AddRect(ImVec2(a_x, a_y), ImVec2(a_x + w, a_y + h), hov ? IM_COL32(235, 229, 214, 153) : IM_COL32(235, 229, 214, 71), S(2));
+			}
+			dl->AddText(f, f->FontSize, ImVec2(a_x + (w - TW(f, a_label)) * 0.5f, a_y + (h - f->FontSize) * 0.5f), kInkC, a_label.c_str());
+			return r;
+		}
+		// a row of buttons, centred: returns which was clicked (-1 none)
+		int Buttons(const char* a_id, const std::vector<std::pair<std::string, bool>>& a_bs, float a_cx, float a_y)
+		{
+			float total = 0, w = 0;
+			for (const auto& [t, p] : a_bs) {
+				Button("", t, 0, 0, p, &w);
+				total += w + S(10);
+			}
+			float x = a_cx - (total - S(10)) * 0.5f;
+			int   hit = -1;
+			for (std::size_t i = 0; i < a_bs.size(); ++i) {
+				ImGui::PushID(a_id);
 				ImGui::PushID(static_cast<int>(i));
-				if (k.click && Clicked("key", ImVec2(right - boxW, y), ImVec2(right, y + rowH - S(4)), &hov)) {
-					Post(k.act);
+				Button("", a_bs[i].first, 0, 0, a_bs[i].second, &w);
+				const float h = a_bs[i].second ? S(46) : S(40);
+				if (Button("b", a_bs[i].first, x, a_y + (S(46) - h) * 0.5f, a_bs[i].second)) {
+					hit = static_cast<int>(i);
 				}
 				ImGui::PopID();
-				const ImU32  col = hov ? kWhite : kGrey;
-				const float  kw = std::max(S(26), Measure(F.sansSemi, k.key, 0.04f) + S(10));
-				const float  lw = Measure(F.sans, Upper(Tr(k.label)), 0.1f);
-				const ImVec2 ka(right - kw, y), kb(right, y + S(24));
-				dl->AddRectFilled(ka, kb, IM_COL32(0, 0, 0, 90), S(4));
-				dl->AddRect(ka, kb, col, S(4), 0, 1.5f * g_ui);
-				TextC(dl, F.sansSemi, ka.x + kw * 0.5f, ka.y + (S(24) - F.sansSemi->FontSize) * 0.5f, col, k.key, 0.04f);
-				Text(dl, F.sans, ImVec2(ka.x - S(10) - lw, ka.y + (S(24) - F.sans->FontSize) * 0.5f), col, Upper(Tr(k.label)), 0.1f, 0.7f);
-				y += rowH;
+				ImGui::PopID();
+				x += w + S(10);
+			}
+			return hit;
+		}
+
+		// the overlay behind a card: darkened toward the edges (the preview's radial)
+		void Shade(ImDrawList* a_dl, float W, float H, float a_a)
+		{
+			const ImU32 c = IM_COL32(0, 0, 0, static_cast<int>(110 * a_a)), e = IM_COL32(0, 0, 0, static_cast<int>(180 * a_a));
+			a_dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), c);
+			a_dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(W, H * 0.3f), e, e, IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0));
+			a_dl->AddRectFilledMultiColor(ImVec2(0, H * 0.7f), ImVec2(W, H), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0), e, e);
+		}
+
+		// the ornament under a title: two rules fading in to a small diamond
+		void Ornament(ImDrawList* a_dl, float a_cx, float a_y, float a_w)
+		{
+			const ImU32 c0 = IM_COL32(235, 229, 214, 0), c1 = IM_COL32(235, 229, 214, 178);
+			a_dl->AddRectFilledMultiColor(ImVec2(a_cx - a_w * 0.5f, a_y), ImVec2(a_cx - S(14), a_y + (std::max)(1.0f, g_ui)), c0, c1, c1, c0);
+			a_dl->AddRectFilledMultiColor(ImVec2(a_cx + S(14), a_y), ImVec2(a_cx + a_w * 0.5f, a_y + (std::max)(1.0f, g_ui)), c1, c0, c0, c1);
+			const float r = S(6.4f);
+			a_dl->AddQuad(ImVec2(a_cx, a_y - r), ImVec2(a_cx + r, a_y), ImVec2(a_cx, a_y + r), ImVec2(a_cx - r, a_y), IM_COL32(235, 229, 214, 204), (std::max)(1.0f, g_ui));
+		}
+
+		// ---- Quick or by hand (a card in the result's style)
+		void AskCard(float W, float H)
+		{
+			auto* bg = ImGui::GetBackgroundDrawList();
+			Shade(bg, W, H, 1.0f);
+			const float  h = S(260), y0 = H * 0.5f - h * 0.5f;
+			const ImVec2 a(0, y0), b(W, y0 + h);
+			BeginArea("##ask", a, ImVec2(W, h));
+			auto* dl = ImGui::GetWindowDrawList();
+			Band(dl, a, b);
+			float y = y0 + S(34);
+			RichC(dl, F.g18, W * 0.5f, y, kDimC, kDimC, Tr("Improved at the grindstone"), false);
+			y += S(28);
+			{
+				const std::string t = Upper(g_job.name), tier = " (" + TierName(TierOf(g_job.h1)) + ")";
+				const float       w = Measure(F.g46, t, 0.09f) + TW(F.g46, tier);
+				Text(dl, F.g46, ImVec2(W * 0.5f - w * 0.5f, y), kInkC, t, 0.09f);
+				dl->AddText(F.g46, F.g46->FontSize, ImVec2(W * 0.5f - w * 0.5f + Measure(F.g46, t, 0.09f), y), kEmber, tier.c_str());
+			}
+			y += F.g46->FontSize * 1.05f + S(14);
+			Ornament(dl, W * 0.5f, y, (std::min)(S(520), W * 0.8f));
+			y += S(20);
+			RichC(dl, F.g15, W * 0.5f, y, IM_COL32(235, 229, 214, 217), kInkC,
+				Tr(g_bt ? "<b>Dress it by hand:</b> every face flat and true earns a tier above. Blueing the steel costs one." : "<b>Sharpen it by hand:</b> every edge at 100% earns a tier above. Blueing the steel costs one."), false);
+			y += S(36);
+			switch (Buttons("ask", { { Tr(g_bt ? "Dress by Hand" : "Sharpen by Hand"), true }, { Tr("Quick (the game's own)"), false } }, W * 0.5f, y)) {
+			case 0: Post(Act::ByHand); break;
+			case 1: Post(Act::Quick); break;
+			default: break;
 			}
 			ImGui::End();
 		}
 
 		void ConfirmBox(float W, float H)
 		{
-			const float  w = S(460), h = S(170);
-			const ImVec2 a(W * 0.5f - w * 0.5f, H * 0.42f - h * 0.5f);
-			BeginArea("##confirm", a, ImVec2(w, h));
+			auto* bg = ImGui::GetBackgroundDrawList();
+			Shade(bg, W, H, 0.8f);
+			const float  h = S(170), y0 = H * 0.42f - h * 0.5f;
+			BeginArea("##confirm", ImVec2(0, y0), ImVec2(W, h));
 			auto* dl = ImGui::GetWindowDrawList();
-			MsgBox(dl, a, ImVec2(a.x + w, a.y + h));
-			TextC(dl, F.sans, W * 0.5f, a.y + S(30), kWhite, Tr("Stop? The game's own improvement is kept."), 0.02f);
-			switch (MenuButtons("confirm", { { Tr("Stop"), false }, { Tr("Keep going"), false } }, W * 0.5f, a.y + S(100))) {
+			Band(dl, ImVec2(0, y0), ImVec2(W, y0 + h));
+			RichC(dl, F.g21, W * 0.5f, y0 + S(36), kInkC, kEmber, Tr("Stop? <em>The game's own improvement</em> is kept."));
+			switch (Buttons("confirm", { { Tr("Stop"), false }, { Tr("Keep going"), true } }, W * 0.5f, y0 + S(92))) {
 			case 0: Post(Act::AbandonYes); break;
 			case 1: Post(Act::AbandonNo); break;
 			default: break;
@@ -1467,98 +1752,130 @@ namespace Grind
 			ImGui::End();
 		}
 
-		void HelpBox(float W)
-		{
-			const float  w = S(620);
-			const ImVec2 pos(W * 0.5f - w * 0.5f, S(120));
-			std::vector<std::string> lines;
-			if (g_bt) {
-				lines = { Tr("Pump the treadle (hold Space) to keep the stone in the green: it sings."), Tr("Hold the left button to press the face in hand to the stone."),
-					Tr("Move the mouse up and down to rock it; keep it square (level), or the face rounds over."), Tr("Left and right slides it across the stone."),
-					Tr("Each face comes up bright when its dents are gone; F turns to the next. Too long on one face heats it: lift off, or pour water (hold W).") };
-			} else {
-				lines = { Tr("Pump the treadle (hold Space) to keep the stone in the green: it sings."), Tr("Hold the left button to press the edge to the stone (the right button: feather-light)."),
-					Tr("Left and right draws the blade along the stone, heel to tip. Up and down sets the angle: a long golden tail of sparks is right, short red ones too steep."),
-					Tr("Work the whole edge until every stretch is keen; F turns the blade over to its other edge."), Tr("Lingering heats the steel: straw, bronze, purple, then blue, and blued steel won't hold an edge. Keep moving, or pour water (hold W)."),
-					Tr("Hold Q to look along the edge.") };
-			}
-			float h = S(70);
-			for (const auto& l : lines) {
-				h += F.hand->CalcTextSizeA(F.hand->FontSize, FLT_MAX, w - S(60), PadWords(l).c_str()).y + S(10);
-			}
-			BeginArea("##help", pos, ImVec2(w, h));
-			auto* dl = ImGui::GetWindowDrawList();
-			Sheet(dl, pos, ImVec2(w, h), 1);
-			float y = pos.y + S(22);
-			TextC(dl, F.bookSC, pos.x + w * 0.5f, y, kInk, Tr(g_bt ? "Dressing a head" : "Sharpening"));
-			y += S(42);
-			for (const auto& l : lines) {
-				y += Para(dl, F.hand, pos.x + S(30), y, w - S(60), kInkSoft, PadWords(l)) + S(10);
-			}
-			ImGui::End();
-		}
-
+		// ---- #res: the result, as the preview's card
 		void DrawResult(float W, float H)
 		{
-			auto* bg = ImGui::GetBackgroundDrawList();
-			Vignette(bg, W, H);
+			auto*       bg = ImGui::GetBackgroundDrawList();
 			const double t = g_clock - g_phaseAt;
-			const float  a = static_cast<float>(Clamp(t / 0.6, 0.0, 1.0));
-			const int    tier = TierOf(g_newHealth);
-			const bool   up = g_newHealth > g_job.h1 + 0.0005f, down = g_newHealth < g_job.h1 - 0.0005f;
-			const ImU32  col = up ? kGold : down ? IM_COL32(230, 170, 150, 255) : kWhite;
-			const auto   title = Upper(g_result.past && up ? Tr("Beyond Legendary") : TierName(tier));
-			const float  ty = S(70);
-			if (up) {
-				Glow(bg, F.title, ImVec2(W * 0.5f - Measure(F.title, title, 0.12f) * 0.5f, ty), Alpha(kGold, 0.08f * a), title, 0.12f, S(8));
-			}
-			TextC(bg, F.title, W * 0.5f, ty, Alpha(col, a), title, 0.12f, 0.9f * a);
-			DiamondRule(bg, W * 0.5f, ty + F.title->FontSize + S(12), S(520));
-			TextC(bg, F.menu, W * 0.5f, ty + F.title->FontSize + S(26), Alpha(kGrey, a), Upper(g_job.name), 0.2f, 0.8f);
-			std::string rule;
-			const std::string allowed = TierName(TierOf(g_job.h1));
-			if (up) {
-				rule = g_result.past ? TrF("Hand-honed: beyond Legendary, past what the game's grindstone gives ({}).", allowed)
-				                     : TrF("Hand-honed: one tier above what your Smithing allows ({}).", allowed);
-			} else if (down) {
-				rule = TrF("Temper lost: one tier below what your Smithing allows ({}).", allowed);
-			} else if (!g_result.legMiss.empty()) {
-				rule = TrF("Not quite Legendary: every edge is keen, but {}. Legendary work has to be flawless to go beyond.", Tr(g_result.legMiss));
-			} else {
-				rule = TrF("Your Smithing allows {}. Bring every edge (every face) to 100% without blueing it to go one tier higher.", allowed);
-			}
-			TextC(bg, F.sans, W * 0.5f, ty + F.title->FontSize + S(64), Alpha(kWhite, a), rule, 0.03f, 0.8f);
-			// the card
-			struct Row
-			{
-				const char* label;
-				double      v;
-			};
-			std::vector<Row> rows;
-			if (g_bt) {
-				rows = { { N_("Dressed"), g_result.sharpness }, { N_("Kept flat"), g_result.flat }, { N_("Temper kept"), 1.0 - g_result.lost } };
-			} else {
-				rows = { { N_("Keen"), g_result.sharpness }, { N_("Temper kept"), 1.0 - g_result.lost } };
-			}
-			const float  w = S(440), rowH = S(34), h = S(80) + rowH * rows.size();
-			const ImVec2 pos(W - w - S(40), H * 0.5f - h * 0.5f);
-			BeginArea("##verdict", pos, ImVec2(w, h));
+			const float a = static_cast<float>(Clamp(t / 0.6, 0.0, 1.0)), rise = S(18) * (1.0f - a);
+			Shade(bg, W, H, a);
+			const auto& r = g_result;
+			const int   allowed = std::clamp(TierOf(g_job.h1), 0, 5);
+			const int   idx = r.tier, tierI = idx < 0 ? -1 : (std::min)(idx, 5);
+			const bool  past = r.past;
+			static constexpr int kDmg[6] = { 1, 3, 5, 7, 8, 10 };
+			// the card's height: its parts stacked
+			const int   rows = g_bt ? 3 : 4;
+			const float h = S(34) + S(24) + F.g46->FontSize * 1.05f + S(26) + S(28) + S(34) + S(26) + S(34) + S(22) * ((rows + 1) / 2) * 1.25f + S(30) + S(56) + S(30);
+			const float y0 = H * 0.5f - h * 0.5f + rise;
+			BeginArea("##res", ImVec2(0, y0), ImVec2(W, h));
 			auto* dl = ImGui::GetWindowDrawList();
-			Sheet(dl, pos, ImVec2(w, h), 1);
-			float y = pos.y + S(24);
-			TextC(dl, F.bookSC, pos.x + w * 0.5f, y, kInk, Tr("How it went"));
-			y += S(46);
-			for (const auto& r : rows) {
-				const ImU32 c = r.v >= 0.95 ? kGreenInk : r.v >= 0.6 ? kInk : kRubric;
-				Text(dl, F.bookSCsm, ImVec2(pos.x + S(30), y + S(4)), kRubric, Tr(r.label), 0.04f);
-				const std::string v = fmt::format("{}%", static_cast<int>(std::round(Clamp(r.v, 0, 1) * 100)));
-				Text(dl, F.hand, ImVec2(pos.x + w - S(30) - Measure(F.hand, v, 0), y), c, v);
-				y += rowH;
+			Band(dl, ImVec2(0, y0), ImVec2(W, y0 + h));
+			float y = y0 + S(34);
+			RichC(dl, F.g18, W * 0.5f, y, Alpha(kDimC, a), Alpha(kDimC, a), Tr(tierI >= 0 ? "Weapon improved" : "No improvement"), false);
+			y += S(24);
+			{
+				const std::string tt = Upper(g_job.name), tier = tierI >= 0 ? " (" + Tr(he::kTiers[tierI]) + ")" : "";
+				const float       w = Measure(F.g46, tt, 0.09f) + TW(F.g46, tier);
+				const float       x = W * 0.5f - w * 0.5f;
+				Text(dl, F.g46, ImVec2(x, y), Alpha(kInkC, a), tt, 0.09f);
+				if (!tier.empty()) {
+					const float tx = x + Measure(F.g46, tt, 0.09f);
+					Glow(dl, F.g46, ImVec2(tx, y), Alpha(IM_COL32(255, 190, 110, 255), 0.12f * a), tier, 0.0f, S(9));
+					dl->AddText(F.g46, F.g46->FontSize, ImVec2(tx, y), Alpha(IM_COL32(255, 255, 255, 255), a), tier.c_str());
+				}
 			}
-			ImGui::End();
-			BeginArea("##done", ImVec2(W * 0.5f - S(160), H - S(90)), ImVec2(S(320), S(60)));
-			if (MenuButton("done", Tr("Done"), W * 0.5f, H - S(80))) {
-				Post(Act::Done);
+			y += F.g46->FontSize * 1.05f + S(14);
+			Ornament(dl, W * 0.5f, y, (std::min)(S(520), W * 0.8f));
+			y += S(12);
+			RichC(dl, F.g18, W * 0.5f, y, Alpha(kDimC, a), Alpha(kDimC, a), idx >= 0 ? TrF("+{} damage", past ? 13 : kDmg[tierI]) : Tr("no bonus"), false);
+			y += S(28);
+			// the ladder
+			{
+				float tw = 0;
+				std::vector<std::string> names;
+				for (int i = 0; i < 6; ++i) {
+					names.push_back(Tr(he::kTiers[i]) + (past && i == 5 ? "+" : ""));
+					tw += TW(F.g14, names.back()) + S(16) + S(4);
+				}
+				float x = W * 0.5f - (tw - S(4)) * 0.5f;
+				for (int i = 0; i < 6; ++i) {
+					const float bw = TW(F.g14, names[i]) + S(16), bh = F.g14->FontSize + S(6);
+					const bool  hit = i == tierI, cap = i == allowed && !hit;
+					if (hit) {
+						dl->AddRectFilled(ImVec2(x, y), ImVec2(x + bw, y + bh), IM_COL32(255, 179, 90, static_cast<int>(36 * a)));
+					}
+					dl->AddRect(ImVec2(x, y), ImVec2(x + bw, y + bh), hit ? Alpha(kEmber, a) : IM_COL32(255, 255, 255, static_cast<int>(31 * a)));
+					if (cap) {
+						dl->AddRect(ImVec2(x - S(2), y - S(2)), ImVec2(x + bw + S(2), y + bh + S(2)), IM_COL32(232, 207, 122, static_cast<int>(115 * a)));
+					}
+					dl->AddText(F.g14, F.g14->FontSize, ImVec2(x + S(8), y + S(3)), hit ? Alpha(IM_COL32(255, 255, 255, 255), a) : Alpha(kDimC, a), names[i].c_str());
+					x += bw + S(4);
+				}
+			}
+			y += S(34);
+			// the rule
+			std::string rule;
+			const std::string al = Tr(he::kTiers[allowed]);
+			if (r.full && !r.blued) {
+				rule = TrF(g_bt ? "<b>Dressed by hand.</b> One tier above what your Smithing allows ({}){}." : "<b>Hand-honed.</b> One tier above what your Smithing allows ({}){}.", al, past ? Tr(", beyond Legendary") : "");
+			} else if (r.blued) {
+				rule = TrF("<b>Temper lost.</b> One tier below what your Smithing allows ({}).", al);
+			} else if (!r.legMiss.empty()) {
+				rule = TrF("<b>Not quite Legendary.</b> Every edge is keen, but {}. Legendary work has to be flawless to go beyond.", Tr(r.legMiss));
+			} else {
+				rule = g_bt ? TrF("Your Smithing allows <b>{}</b>. Dress every face flat and true to go one tier higher.", al)
+				            : TrF("Your Smithing allows <b>{}</b>. Bring every edge to 100% to go one tier higher.", al);
+			}
+			RichC(dl, F.g15, W * 0.5f, y, Alpha(IM_COL32(235, 229, 214, 217), a), Alpha(kInkC, a), rule, false);
+			y += S(26);
+			// the verdict
+			std::string v;
+			if (g_bt) {
+				v = r.blued ? Tr("Too much heat: a face blued and lost its temper. It will dent again at the first hard blow.")
+				  : r.full  ? Tr("Every face clean, flat and square. It will strike true.")
+				  : r.flat < 0.85 ? Tr("Dressed, but rocked on the stone: the faces have rounded over and will glance off.")
+				  : r.sharpness < 0.6 ? Tr("Old dents remain. Keep each face on the stone until it comes up bright.") : Tr("Nearly there. A few dents remain.");
+			} else {
+				v = r.lost > 0.25 ? Tr("Too much heat. Long stretches blued and lost their temper, and that edge won't hold.")
+				  : idx < 0 ? (r.keen < 0.25 ? Tr("No better than when you picked it up. The edge still glints all along its length.") : Tr("Not there yet. Keep working the whole length."))
+				  : r.lost > 0.08 ? Tr("Keen in places, but the blued stretches won't hold. Mind the heat next time.")
+				  : r.keen < 0.55 ? Tr("Only part of the way there. Keep working the whole length.")
+				  : r.even < 0.7 ? Tr("Uneven. Some stretches bite and others slide. Draw the whole length evenly.")
+				  : r.full ? Tr("The edge drinks the light. Not a glint from heel to tip.") : Tr("A good working edge. A few faint glints remain.");
+			}
+			RichC(dl, F.g19, W * 0.5f, y, Alpha(kInkC, a), Alpha(kInkC, a), v, false);
+			y += S(34);
+			// the stats: two columns of bars
+			{
+				struct Row
+				{
+					const char* l;
+					double      v;
+				};
+				std::vector<Row> rs = g_bt ? std::vector<Row>{ { N_("Dressed"), r.sharpness }, { N_("Kept flat"), r.flat }, { N_("Temper kept"), 1.0 - r.lost } }
+				                           : std::vector<Row>{ { N_("Keenness"), r.keen }, { N_("Evenness"), r.even }, { N_("Temper kept"), 1.0 - r.lost }, { N_("Steel saved"), 1.0 - r.over } };
+				const float gw = (std::min)(S(760), W * 0.8f), cw = (gw - S(34)) * 0.5f, gx = W * 0.5f - gw * 0.5f;
+				for (std::size_t i = 0; i < rs.size(); ++i) {
+					const float x = gx + (i % 2) * (cw + S(34)), ry = y + (i / 2) * S(27);
+					const float vv = static_cast<float>(Clamp(rs[i].v, 0, 1));
+					dl->AddText(F.g15, F.g15->FontSize, ImVec2(x, ry), Alpha(kDimC, a), Tr(rs[i].l).c_str());
+					const ImU32 fc = vv > 0.8f ? kInkC : vv > 0.5f ? kEmber : kBad;
+					BarP(dl, x + S(128), ry + S(5), cw - S(128) - S(70), S(10), vv * a, Alpha(fc, a));
+					const std::string pv = fmt::format("{}%", static_cast<int>(std::round(vv * 100)));
+					dl->AddText(F.g15, F.g15->FontSize, ImVec2(x + cw - TW(F.g15, pv), ry), Alpha(kInkC, a), pv.c_str());
+				}
+				y += S(27) * ((rs.size() + 1) / 2) + S(16);
+			}
+			// the choices
+			std::vector<std::pair<std::string, bool>> bs;
+			if (!r.full) {
+				bs.push_back({ Tr(g_bt ? "Keep working this head" : "Keep working this blade"), true });
+			}
+			bs.push_back({ Tr("Finished"), r.full });
+			const int hit = Buttons("res", bs, W * 0.5f, y);
+			if (hit >= 0) {
+				Post(!r.full && hit == 0 ? Act::Again : Act::Done);
 			}
 			ImGui::End();
 		}
@@ -1570,7 +1887,7 @@ namespace Grind
 				return;
 			}
 			const float a = static_cast<float>(Clamp((3.5 - age) / 0.5, 0.0, 1.0));
-			TextC(ImGui::GetBackgroundDrawList(), F.toast, W * 0.5f, H * 0.2f, Alpha(kWhite, a), PadWords(g_toast), 0.04f, 0.9f * a);
+			RichC(ImGui::GetBackgroundDrawList(), F.g21, W * 0.5f, H * 0.2f, Alpha(kInkC, a), Alpha(kEmber, a), g_toast);
 		}
 
 		// what was found, drawn over the weapon (Debug: Overlay)
@@ -1666,25 +1983,28 @@ namespace Grind
 		}
 		HandleInput();
 		Step(dt);
-		if (g_phase == Phase::Reading && g_clock - g_readAt > 3.4) {
-			Apply();
-			g_phase = Phase::Result;
-			g_phaseAt = g_clock;
-			const bool up = g_newHealth > g_job.h1 + 0.0005f;
-			GameSound::Play(up ? GameSound::kShing2 : GameSound::kTake, 0.8f);
-			if (up) {
-				Audio::Take("ting_", 0.5f);
-			}
-		}
-		if (g_phase == Phase::Reading && g_bt) {
-			// each face flashes and rings in turn
-			const double k = g_clock - g_readAt - 0.45;
-			for (int i = 0; i < g_bt->Count(); ++i) {
-				const double at = i * 0.26;
-				if (k >= at && k - dt < at) {
-					g_bt->faces[i].flash = 1.0;
-					Audio::Take("ting_", 0.3f);
+		if (g_phase == Phase::Reading) {
+			const double k = g_clock - g_readAt;
+			if (k >= 0.9 && k - dt < 0.9) {  // as the preview: the blade's shing, or the head's take and each face ringing in turn
+				if (g_bt) {
+					GameSound::Play(GameSound::kTake, 0.8f * kPV, 0.85f);
+				} else {
+					GameSound::Play(GameSound::kShing2, 0.9f * kPV);
 				}
+			}
+			if (g_bt) {
+				for (int i = 0; i < g_bt->Count(); ++i) {
+					const double at = 0.9 + 0.45 + i * 0.26;
+					if (k >= at && k - dt < at) {
+						g_bt->faces[i].flash = 1.0;
+						Audio::Play({ "ting_0", kPV, static_cast<float>(0.28 + 0.04 * i) });
+					}
+				}
+			}
+			if (k > 3.4) {
+				g_phase = Phase::Result;
+				g_phaseAt = g_clock;
+				GameSound::Play(GameSound::kImprove, kPV);  // the smithing menu's chime
 			}
 		}
 		Look(dt);
@@ -1723,9 +2043,6 @@ namespace Grind
 			HintLine(W, H);
 			if (g_confirm) {
 				ConfirmBox(W, H);
-			}
-			if (g_help) {
-				HelpBox(W);
 			}
 			break;
 		case Phase::Result:

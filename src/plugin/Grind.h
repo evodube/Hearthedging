@@ -5,7 +5,7 @@
 // The grindstone: use it as always, pick a weapon in the game's own menu and improve it. Then Hearthedging asks Quick
 // (the game's own improvement, as it is) or Sharpen by Hand, which brings the weapon to the stone: a blade's edges
 // ground keen, a mace's flanges or a warhammer's faces dressed flat. Doing it well earns a tier above what the game
-// gave; blueing the steel costs one. The world keeps running (a fight drops you out, keeping the game's own).
+// gave; blueing the steel costs one. The game pauses and hushes while you work at the stone.
 namespace Grind
 {
 	void OnDataLoaded();

@@ -12,7 +12,8 @@ Use a grindstone as always and improve a weapon in the game's own menu. Then:
     At Legendary the true angle is narrower, the steel heats faster, and a 100% only goes beyond with not one spot blued.
 
 Every weapon works, your mods' too: the edges (and a mace's flanges, a warhammer's faces) are found from its own mesh.
-The world keeps running while you sharpen; a fight drops you out and keeps the game's own improvement.
+The game pauses while you work at the stone, its own sounds hushed; the grindstone, blade and bow sounds are the
+game's own, read from its archives.
 
 Controls
   Space (hold)     pump the treadle: keep the stone in the green, where it sings

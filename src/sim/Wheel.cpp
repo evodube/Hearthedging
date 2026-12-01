@@ -297,6 +297,23 @@ namespace he
 		}
 		Result r = Grade(skill, edged && legMiss.empty(), blued);
 		r.sharpness = Sharpness();
+		{  // as the preview scores it: keenness, evenness, steel saved
+			double sum = 0, sq = 0, over = 0;
+			int    n = 0;
+			for (int e = 0; e < Count(); ++e) {
+				for (int i = 0; i < kSpots; ++i) {
+					const double k = Keen(e, i);
+					sum += k, sq += k * k, ++n;
+					over += std::clamp((wear[e][i] - 2.2) / 2.0, 0.0, 1.0);
+				}
+			}
+			if (n) {
+				const double mean = sum / n, sd = std::sqrt(std::max(0.0, sq / n - mean * mean));
+				r.keen = mean;
+				r.even = 1.0 - std::clamp(sd * 2.5, 0.0, 1.0);
+				r.over = over / n;
+			}
+		}
 		r.lost = lostAll;
 		r.legMiss = legMiss;
 		return r;

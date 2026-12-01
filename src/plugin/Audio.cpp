@@ -60,6 +60,58 @@ namespace Audio
 			return false;
 		}
 
+		// A WAV's PCM as our bank keeps it: mono, 16-bit, 48 kHz (the game's own come at their own rates, some stereo)
+		bool DecodeWav(const char* a_b, std::size_t a_n, std::vector<std::int16_t>& a_out)
+		{
+			if (a_n < 44 || std::memcmp(a_b, "RIFF", 4) != 0 || std::memcmp(a_b + 8, "WAVE", 4) != 0) {
+				return false;
+			}
+			std::uint16_t fmt = 0, ch = 0, bits = 0;
+			std::uint32_t rate = 0;
+			const char*   data = nullptr;
+			std::uint32_t dataLen = 0;
+			std::size_t   p = 12;
+			while (p + 8 <= a_n) {
+				std::uint32_t len = 0;
+				std::memcpy(&len, a_b + p + 4, 4);
+				if (std::memcmp(a_b + p, "fmt ", 4) == 0 && len >= 16) {
+					std::memcpy(&fmt, a_b + p + 8, 2);
+					std::memcpy(&ch, a_b + p + 10, 2);
+					std::memcpy(&rate, a_b + p + 12, 4);
+					std::memcpy(&bits, a_b + p + 22, 2);
+				} else if (std::memcmp(a_b + p, "data", 4) == 0) {
+					data = a_b + p + 8;
+					dataLen = static_cast<std::uint32_t>((std::min<std::size_t>)(len, a_n - p - 8));
+					break;
+				}
+				p += 8 + len + (len & 1);
+			}
+			if (!data || (fmt != 1 && fmt != 0xFFFE) || bits != 16 || ch == 0 || rate == 0) {
+				return false;
+			}
+			const std::size_t frames = dataLen / (2u * ch);
+			std::vector<float> mono(frames);
+			for (std::size_t i = 0; i < frames; ++i) {
+				float sum = 0;
+				for (std::uint16_t c = 0; c < ch; ++c) {
+					std::int16_t v;
+					std::memcpy(&v, data + (i * ch + c) * 2, 2);
+					sum += v;
+				}
+				mono[i] = sum / ch;
+			}
+			const double step = static_cast<double>(rate) / kRate;
+			const std::size_t n = static_cast<std::size_t>(frames / step);
+			a_out.resize(n);
+			for (std::size_t i = 0; i < n; ++i) {
+				const double      f = i * step;
+				const std::size_t k = static_cast<std::size_t>(f);
+				const float       a = mono[(std::min)(k, frames - 1)], b = mono[(std::min)(k + 1, frames - 1)];
+				a_out[i] = static_cast<std::int16_t>(std::clamp(a + (b - a) * static_cast<float>(f - k), -32768.0f, 32767.0f));
+			}
+			return n > 0;
+		}
+
 		WAVEFORMATEX Format()
 		{
 			WAVEFORMATEX wf{};
@@ -248,7 +300,33 @@ namespace Audio
 		Play({ name, a_volume, 1.0f + j, 0.0f, a_pan });
 	}
 
-	void SetLoop(const std::string& a_name, float a_volume)
+	bool LoadGame(const std::string& a_name, const char* a_path)
+	{
+		std::lock_guard lk(g_mtx);
+		if (g_bank.contains(a_name)) {
+			return true;
+		}
+		RE::BSResourceNiBinaryStream st(a_path);
+		if (!st.good() || !st.stream) {
+			spdlog::warn("Sounds: the game has no {}", a_path);
+			return false;
+		}
+		const std::uint32_t total = st.stream->totalSize;
+		std::vector<char>   b(total);
+		if (total == 0 || !st.read(b.data(), total)) {
+			spdlog::warn("Sounds: couldn't read {} ({} bytes)", a_path, total);
+			return false;
+		}
+		std::vector<std::int16_t> pcm;
+		if (!DecodeWav(b.data(), b.size(), pcm)) {
+			spdlog::warn("Sounds: {} isn't 16-bit PCM", a_path);
+			return false;
+		}
+		g_bank.emplace(a_name, std::move(pcm));
+		return true;
+	}
+
+	void SetLoop(const std::string& a_name, float a_volume, float a_pitch)
 	{
 		std::lock_guard lk(g_mtx);
 		if (!Init()) {
@@ -278,6 +356,7 @@ namespace Audio
 		}
 		l.vol += (a_volume - l.vol) * 0.12f;
 		l.voice->SetVolume(g_muted ? 0.0f : l.vol * kMaster * Level(a_name));
+		l.voice->SetFrequencyRatio(std::clamp(a_pitch, 0.25f, 2.0f));
 	}
 
 	void StopAll()

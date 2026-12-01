@@ -1,59 +1,65 @@
-"""Hearthedging's own little sounds, synthesized (the grindstone, blade and bow sounds are the game's own, played
-from its archives at run time). Writes assets/sounds/*.wav, 44.1 kHz mono 16-bit."""
+"""Hearthedging's own little sounds, synthesized exactly as the concept preview makes them with WebAudio (the
+grindstone, blade and bow sounds are the game's own, read from its archives at run time). Writes assets/sounds/*.wav,
+44.1 kHz mono 16-bit, at the preview's own levels (not normalized)."""
 import math, random, struct, wave, os
 SR = 44100
 OUT = os.path.join(os.path.dirname(__file__), '..', 'assets', 'sounds')
 
 def write(name, xs):
-    peak = max(1e-9, max(abs(x) for x in xs))
     with wave.open(os.path.join(OUT, name + '.wav'), 'wb') as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR)
-        w.writeframes(b''.join(struct.pack('<h', int(max(-1, min(1, x / peak * 0.8)) * 32767)) for x in xs))
+        w.writeframes(b''.join(struct.pack('<h', int(max(-1.0, min(1.0, x)) * 32767)) for x in xs))
 
-def env(t, a, d): return (min(1.0, t / a) if a > 0 else 1.0) * math.exp(-t / d)
+def ramp(t, a, attack, dur, floor=0.0003):
+    # linear up over attack, then exponential down to floor by dur (WebAudio's linear then exponential ramps)
+    if t < attack: return a * t / attack
+    return a * math.exp(math.log(floor / a) * (t - attack) / max(1e-6, dur - attack)) if t < dur else 0.0
 
-def ting(seed, f0):
-    # a small bright ring of steel: a few inharmonic partials, quick attack, a short decay
-    random.seed(seed); n = int(SR * 0.9); out = []
-    parts = [(f0, 1.0, 0.35), (f0 * 2.76, 0.5, 0.2), (f0 * 5.4, 0.25, 0.09), (f0 * 8.93, 0.12, 0.05)]
+def ting(f):
+    # a small, quiet ring of steel when a spot comes keen: three sine partials
+    n = int(SR * 0.7); out = []
+    for i in range(n):
+        t = i / SR; v = 0.0
+        for m, a in ((1, 0.05), (2.76, 0.025), (5.4, 0.012)):
+            v += math.sin(2 * math.pi * 1900 * f * m * t) * ramp(t, a, 0.004, 0.45 / m + 0.15)
+        out.append(v)
+    return out
+
+class Bandpass:
+    def __init__(self, f, q):
+        self.set(f, q); self.x1 = self.x2 = self.y1 = self.y2 = 0.0
+    def set(self, f, q):
+        w = 2 * math.pi * f / SR; al = math.sin(w) / (2 * q)
+        b0, b1, b2, a0, a1, a2 = al, 0, -al, 1 + al, -2 * math.cos(w), 1 - al
+        self.c = (b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0)
+    def __call__(self, x):
+        b0, b1, b2, a1, a2 = self.c
+        y = b0 * x + b1 * self.x1 + b2 * self.x2 - a1 * self.y1 - a2 * self.y2
+        self.x2, self.x1, self.y2, self.y1 = self.x1, x, self.y1, y
+        return y
+
+def burst(f, q, dur, v, f2=None, seed=1):
+    random.seed(seed); bp = Bandpass(f, q); n = int(SR * (dur + 0.05)); out = []
     for i in range(n):
         t = i / SR
-        out.append(sum(a * math.sin(2 * math.pi * f * t + p) * env(t, 0.002, d) for (f, a, d), p in zip(parts, [random.random() * 6 for _ in parts])))
+        if f2: bp.set(f * (f2 / f) ** min(1.0, t / dur), q)
+        out.append(bp(random.uniform(-1, 1)) * ramp(t, v, 0.006, dur, 0.0005))
     return out
 
-def tick(seed):
-    random.seed(seed); n = int(SR * 0.06); return [random.uniform(-1, 1) * env(i / SR, 0.0005, 0.008) + 0.4 * math.sin(2 * math.pi * 2400 * i / SR) * env(i / SR, 0.0005, 0.01) for i in range(n)]
-
-def thunk(seed):
-    random.seed(seed); n = int(SR * 0.25); out = []; lp = 0
+def tone(f, dur, v, f2=None):
+    n = int(SR * (dur + 0.05)); out = []; ph = 0.0
     for i in range(n):
-        t = i / SR; lp += (random.uniform(-1, 1) - lp) * 0.08
-        out.append(0.8 * math.sin(2 * math.pi * 95 * t) * env(t, 0.003, 0.05) + 0.6 * lp * env(t, 0.001, 0.03))
+        t = i / SR; fr = f * (f2 / f) ** min(1.0, t / dur) if f2 else f
+        ph += 2 * math.pi * fr / SR; out.append(math.sin(ph) * ramp(t, v, 0.005, dur, 0.0005))
     return out
 
-def whoosh(seed):
-    random.seed(seed); n = int(SR * 0.45); out = []; lp = 0
-    for i in range(n):
-        t = i / SR; k = 0.02 + 0.25 * math.sin(math.pi * t / 0.45)
-        lp += (random.uniform(-1, 1) - lp) * k; out.append(lp * math.sin(math.pi * t / 0.45) ** 2)
-    return out
+def mix(*xs):
+    n = max(len(x) for x in xs); return [sum(x[i] for x in xs if i < len(x)) for i in range(n)]
 
-def thrum(seed):
-    # a bowstring set ringing: a low string tone with a buzz, decaying
-    random.seed(seed); n = int(SR * 1.2); out = []
-    for i in range(n):
-        t = i / SR; v = 0
-        for h in range(1, 9):
-            v += math.sin(2 * math.pi * 110 * h * t * (1 + 0.0007 * h)) / h ** 1.2
-        out.append(v * env(t, 0.004, 0.32))
-    return out
-
-for k, f in enumerate([2960, 3320, 3710, 4180]):
-    write(f'ting_{k}', ting(k, f))
-for k in range(3):
-    write(f'tick_{k}', tick(10 + k))
-for k in range(3):
-    write(f'thunk_{k}', thunk(20 + k))
-write('whoosh_0', whoosh(30)); write('whoosh_1', whoosh(31))
-write('thrum_0', thrum(40))
+write('ting_0', ting(1.0)); write('ting_1', ting(1.06)); write('ting_2', ting(0.94)); write('ting_3', ting(1.12))
+write('tinglow_0', ting(0.45))                                    # a head's face coming clean: lower
+write('tick_0', burst(3200, 3, 0.03, 0.18, seed=3)); write('tick_1', burst(3200 * 1.15, 3, 0.03, 0.18, seed=4))
+write('whoosh_0', burst(1500, 1.2, 0.35, 0.25, 350, seed=5))
+write('thrum_0', mix(tone(68, 0.7, 0.35, 62), tone(136, 0.45, 0.12)))
+write('impact_0', mix(burst(420, 0.9, 0.16, 0.55, seed=6), tone(95, 0.22, 0.5, 60), burst(2400, 2, 0.05, 0.12, seed=7)))
 print('sounds written')

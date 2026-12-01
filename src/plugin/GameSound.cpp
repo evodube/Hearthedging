@@ -2,95 +2,51 @@
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #include "GameSound.h"
 
-#include "Config.h"
+#include "Audio.h"
 
 namespace GameSound
 {
 	namespace
 	{
-		struct Looping
+		// a file's name without its folder or extension: its name in the bank
+		std::string NameOf(const char* a_path)
 		{
-			RE::BSSoundHandle h;
-			std::string       path;
-		};
-		std::unordered_map<std::string, Looping> g_loops;
-		std::unordered_set<std::string>          g_missing;
-
-		bool Make(RE::BSSoundHandle& a_h, const char* a_path)
-		{
-			auto* am = RE::BSAudioManager::GetSingleton();
-			if (!am || g_missing.count(a_path)) {
-				return false;
+			std::string n = a_path;
+			if (const auto sl = n.find_last_of("\\/"); sl != std::string::npos) {
+				n = n.substr(sl + 1);
 			}
-			// the archives' own path, and the same under Data\ (some builds of the resource lookup want it so)
-			for (const auto& p : { std::string(a_path), std::string("Data\\") + a_path }) {
-				RE::BSResource::ID id;
-				id.GenerateFromPath(p.c_str());
-				am->GetSoundHandleByFile(a_h, id, 0x1A, 128);
-				if (a_h.IsValid()) {
-					return true;
-				}
+			if (const auto dot = n.rfind('.'); dot != std::string::npos) {
+				n.resize(dot);
 			}
-			g_missing.insert(a_path);
-			spdlog::warn("Sound: the game has no {} (it'll be silent)", a_path);
-			return false;
-		}
-
-		float Level(float a_v, bool a_loop)
-		{
-			const auto& c = Config::Get();
-			return c.sound ? std::clamp(a_v * (a_loop ? c.ambience : c.volume), 0.0f, 1.0f) : 0.0f;
+			return "g_" + n;
 		}
 	}
 
 	void Play(const char* a_path, float a_volume, float a_frequency)
 	{
-		const float v = Level(a_volume, false);
-		if (v <= 0.001f) {
-			return;
-		}
-		RE::BSSoundHandle h;
-		if (Make(h, a_path)) {
-			h.SetVolume(v);
-			h.SetFrequency(std::clamp(a_frequency, 0.25f, 4.0f));
-			h.Play();
+		const auto name = NameOf(a_path);
+		if (Audio::LoadGame(name, a_path)) {
+			Audio::Play({ name, a_volume, a_frequency });
 		}
 	}
 
 	void Loop(const char* a_key, const char* a_path, float a_volume, float a_frequency)
 	{
-		const float v = Level(a_volume, true);
-		auto&       l = g_loops[a_key];
-		if (v <= 0.002f) {
-			if (l.h.IsValid()) {
-				l.h.FadeOutAndRelease(80);
-				l.h = RE::BSSoundHandle{};
-			}
-			return;
+		const std::string name = std::string("loop_") + a_key;
+		if (Audio::LoadGame(name, a_path)) {
+			Audio::SetLoop(name, a_volume, a_frequency);
 		}
-		if (!l.h.IsValid() || !l.h.IsPlaying() || l.path != a_path) {
-			if (l.h.IsValid()) {
-				l.h.Stop();
-			}
-			l.h = RE::BSSoundHandle{};
-			l.path = a_path;
-			if (!Make(l.h, a_path)) {
-				return;
-			}
-			l.h.SetVolume(v);
-			l.h.Play();
-		}
-		l.h.SetVolume(v);
-		l.h.SetFrequency(std::clamp(a_frequency, 0.25f, 4.0f));
 	}
 
-	void StopAll()
+	void StopAll() { Audio::StopAll(); }
+
+	void Preload()
 	{
-		for (auto& [k, l] : g_loops) {
-			if (l.h.IsValid()) {
-				l.h.Stop();
-			}
-			l.h = RE::BSSoundHandle{};
+		for (const char* p : { kTake, kShing, kShing2, kFail, kTwang, kTwang2, kNock, kBowDraw, kImprove, kOpen }) {
+			Audio::LoadGame(NameOf(p), p);
 		}
+		Audio::LoadGame("loop_grind", kGrind);
+		Audio::LoadGame("loop_pedal", kPedal);
+		Audio::LoadGame("loop_creak", kCreak);
 	}
 }

@@ -124,6 +124,7 @@ namespace he
 		double      sharpness = 0.0;  // 0..1 (dressed, for a head)
 		double      flat = 1.0;       // heads: how flat the faces stayed
 		double      lost = 0.0;       // the share of the edge blued
+		double      keen = 0.0, even = 1.0, over = 0.0;  // blades: mean keenness, how even along the edge, steel ground away
 		std::string legMiss;          // Legendary: why a 100% didn't go beyond
 	};
 

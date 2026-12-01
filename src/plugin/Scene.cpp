@@ -802,8 +802,8 @@ namespace Scene
 			{
 				using Flag = RE::UI_MENU_FLAGS;
 				auto* m = new LabMenu();
-				// the world keeps running while you sharpen (combat drops you out): no pause
-				m->menuFlags.set(Flag::kDisablePauseMenu, Flag::kUsesMenuContext, Flag::kCustomRendering, Flag::kRequiresUpdate);
+				// the game pauses and hushes while you work at the stone (its sounds are ours, played over it)
+				m->menuFlags.set(Flag::kPausesGame, Flag::kDisablePauseMenu, Flag::kUsesMenuContext, Flag::kCustomRendering, Flag::kRequiresUpdate);
 				m->depthPriority = 12;  // over the crafting menu we sit on
 				return m;
 			}
@@ -815,6 +815,7 @@ namespace Scene
 					g_shown = true;
 					g_shownAt = std::chrono::steady_clock::now();
 					g_placed = false;
+					HushGame(true);
 					if (auto* subs = RE::SubtitleManager::GetSingleton()) {
 						subs->KillSubtitles();
 					}

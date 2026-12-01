@@ -7,7 +7,7 @@ Use a grindstone as always and improve a weapon in the game's own menu. Then:
 
 - **Quick** keeps the game's own improvement, as it is.
 - **Sharpen by Hand** (**Dress by Hand** for maces and warhammers) brings the weapon to the stone, where you do it
-  yourself, the world still running around you (a fight drops you out, keeping the game's own).
+  yourself, the game paused and hushed around you.
 
 | | What you do | What you read it from |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ what it is. `Hearthedging.log` says what was found; `[Edges]` in the INI fixes a
   `tests/wheel_test.cpp` plays careful and careless smiths at Exquisite and Legendary by script.
 - `src/plugin` - the SKSE plugin. `Grind` watches the grindstone, runs the work and its interface; `Scene` and
   `Render3D` draw the game's own grindstone and the weapon (Hearthcooking's renderer, with steel's temper colours added);
-  `GameSound` plays the game's own grindstone, blade and bow sounds from its archives.
+  `GameSound` reads the game's own grindstone, blade and bow sounds from its archives and plays them over the paused game.
 - `tools/make_sounds.py` synthesizes Hearthedging's few own sounds.
 
 Built by CI on Windows: every push runs the tests and compiles the plugin; running the workflow by hand publishes the

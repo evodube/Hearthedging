@@ -19,7 +19,9 @@ namespace Audio
 	void   Play(const Voice& a_voice);
 	void   Take(const std::string& a_prefix, float a_volume, float a_pitchJitter = 0.06f, float a_pan = 0.0f);  // a random take
 	int    Count(const std::string& a_prefix);  // how many takes a sound has (chop_ -> 6)
-	void   SetLoop(const std::string& a_name, float a_volume);  // loop_fire, loop_simmer ...: eased toward the volume
+	void   SetLoop(const std::string& a_name, float a_volume, float a_pitch = 1.0f);  // loop_grind, loop_pedal ...: eased toward the volume
+	// one of the game's own sounds, read from its archives into the bank under a_name (16-bit PCM .wav), once
+	bool   LoadGame(const std::string& a_name, const char* a_path);
 	void   StopAll();
 	void   SetMuted(bool a_muted);
 	void   SetPaused(bool a_paused);  // everything playing held where it is (the lab paused), and let go on

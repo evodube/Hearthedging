@@ -11,8 +11,8 @@ namespace Config
 {
 	// our own sounds that can be turned up or down one by one (the game's own grindstone, bow and blade sounds follow
 	// the game's sound settings): their names and what the settings page calls them
-	inline constexpr const char* kSoundNames[] = { "ting", "tick", "thunk", "whoosh", "thrum" };
-	inline constexpr const char* kSoundLabels[] = { "A spot coming keen", "The brace twist and the serving", "The wheel's turn", "A string let go", "A string set ringing" };
+	inline constexpr const char* kSoundNames[] = { "ting", "tick", "whoosh", "thrum", "impact" };
+	inline constexpr const char* kSoundLabels[] = { "A face ringing clean", "The brace twist and the serving", "A string let go", "A string set ringing", "An arrow striking" };
 
 	struct Values
 	{
@@ -32,7 +32,7 @@ namespace Config
 		float uiScale = 1.0f;
 		bool  sound = true;
 		float volume = 0.8f;         // the grindstone, the blade, the string
-		float ambience = 0.5f;       // the wheel's loops
+		float ambience = 0.8f;       // the wheel's loops
 		float effectsVolume = 0.8f;  // menu clicks
 		static constexpr float kSoundDefault = 0.8f;
 		std::map<std::string, float> soundLevels;
