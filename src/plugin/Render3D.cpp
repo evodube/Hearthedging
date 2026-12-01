@@ -58,7 +58,7 @@ cbuffer Object : register(b1)
 	float4 cookAxis;    // xyz, w mode
 	float4 cookRef;
 	float4 hollow;      // a hollow (a pot): its rim's middle, radius
-	float4 hollow2;     // x: its depth (0: none)
+	float4 hollow2;     // x: its depth (0: none), y: unlit (a sky)
 	float4 fx;          // x lumps (dough not yet kneaded), y flour dusted on, z crust (blistered, unevenly browned), w wet glisten
 	float4 spot;        // where flour's dusted (the board round the dough): middle, radius
 	float4 fx2;         // x a liquid's surface rippling (by how hard it boils), y fat glinting on it
@@ -345,6 +345,7 @@ float4 Shade(VSOut i, bool cut, float3 q, float3 cn)
 		return float4(col, 1);
 	}
 	float4 dif = has.x ? texDiffuse.Sample(smpWrap, i.uv) : float4(0.6, 0.6, 0.6, 1);
+	if (hollow2.y > 0.5) return float4(Lin(dif.rgb) * tint.rgb, 1);  // a sky: as it is
 	float a = dif.a * misc.y;
 	if (misc.w > 0.5) clip(a - misc.z);
 	// only blended meshes are see-through: many of the game's opaque textures keep something else in their alpha
@@ -2177,6 +2178,7 @@ float4 PSComposite(FSOut i) : SV_Target
 				ob.glass[3] = g_glassSide;
 			}
 			ob.hollow2[0] = it.hollowDepth;
+			ob.hollow2[1] = it.unlit ? 1.0f : 0.0f;
 			Upload(c, g_cbObject, ob);
 			return true;
 		};

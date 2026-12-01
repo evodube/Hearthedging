@@ -633,19 +633,24 @@ namespace Grind
 				R = AxisAngle(Uv, -yaw) * R;
 			}
 			a_pos = Cc() - R * EdgePoint(e, a_u) + Uv * U(a_lift);
-			for (int it = 0; it < 3; ++it) {
+			// never into the stone, and never quite on it either (the steel and the stone flickered through each other
+			// where they met): the edge and the bevel behind it kept a hair (1.5 mm) clear of the stone's face
+			constexpr double kClear = 0.11;
+			for (int it = 0; it < 4; ++it) {
 				double pen = 0.0;
 				for (int k = 0; k <= 64; ++k) {
-					const Vec3 q = R * EdgePoint(e, k / 64.0) + a_pos;
-					if (std::abs(q.x - kC0.x) > kHW * 1.02) {
-						continue;
+					for (const double in : { 0.0, -0.7, -1.4, -2.8 }) {
+						const Vec3 q = R * EdgePoint(e, k / 64.0, in) + a_pos;
+						if (std::abs(q.x - kC0.x) > kHW * 1.05) {
+							continue;
+						}
+						pen = std::max(pen, kR + kClear - std::hypot(q.y - kC0.y, q.z - kC0.z));
 					}
-					pen = std::max(pen, kR - std::hypot(q.y - kC0.y, q.z - kC0.z));
 				}
 				if (pen <= 1e-4) {
 					break;
 				}
-				a_pos += Uv * (pen + 0.015);
+				a_pos += Uv * (pen + 0.01);
 			}
 			a_rot = R;
 		}
@@ -659,7 +664,7 @@ namespace Grind
 			const M3    Ml = M3::Cols(n, y, b), Mw = M3::Cols(Nw, Xw, Bw);
 			a_rot = Mw * Ml.T();
 			const Vec3 p = a_rot * Vec3{ U(f.p[0]), U(f.p[1]), U(f.p[2]) };
-			a_pos = Cc() - p + kNV * U(a_lift);
+			a_pos = Cc() - p + kNV * (U(a_lift) + 0.11);  // (a hair clear of the stone: they flickered through each other)
 			a_pos.x += U(a_slide);
 		}
 

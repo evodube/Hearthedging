@@ -52,7 +52,66 @@ namespace smithy
 		(void)none;
 	}
 
-	// the floor, the wall and its posts: made once the textures are there
+	// the sky's two looks: by day blue overhead, paler to the horizon, with soft clouds; by night deep blue and stars
+	ID3D11ShaderResourceView *g_skyDay = nullptr, *g_skyNight = nullptr;
+	double Noise2(double x, double y, int per)
+	{
+		auto h = [per](int i, int j) {
+			i = ((i % per) + per) % per;
+			std::uint32_t n = static_cast<std::uint32_t>(i * 374761393 + j * 668265263);
+			n = (n ^ (n >> 13)) * 1274126177u;
+			return ((n ^ (n >> 16)) & 0xFFFF) / 65535.0;
+		};
+		const int    xi = static_cast<int>(std::floor(x)), yi = static_cast<int>(std::floor(y));
+		const double fx = x - xi, fy = y - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+		return Lerp(Lerp(h(xi, yi), h(xi + 1, yi), u), Lerp(h(xi, yi + 1), h(xi + 1, yi + 1), u), v);
+	}
+	void MakeSky()
+	{
+		if (g_skyDay && g_skyNight) {
+			return;
+		}
+		const int                 W = 256, H = 128;
+		std::vector<std::uint8_t> day(W * H * 4), night(W * H * 4);
+		std::mt19937              rr(3);
+		std::uniform_real_distribution<double> U01(0, 1);
+		for (int y = 0; y < H; ++y) {
+			const double v = static_cast<double>(y) / (H - 1);  // 0 overhead .. 1 the horizon
+			for (int x = 0; x < W; ++x) {
+				double c = 0, amp = 0.5, f = 4;
+				for (int o = 0; o < 5; ++o) {
+					c += Noise2(x / static_cast<double>(W) * f, y / static_cast<double>(H) * f * 0.5, static_cast<int>(f)) * amp;
+					amp *= 0.5, f *= 2;
+				}
+				const double cloud = Smooth(0.5, 0.78, c) * Smooth(0.0, 0.35, v) * (1.0 - Smooth(0.8, 1.0, v));
+				const double dz[3] = { 0.27, 0.45, 0.74 }, dh[3] = { 0.73, 0.80, 0.86 };
+				const double nz[3] = { 0.015, 0.02, 0.05 }, nh[3] = { 0.05, 0.06, 0.09 };
+				const double k = std::pow(v, 1.6);
+				for (int ch = 0; ch < 3; ++ch) {
+					const double d = dz[ch] + (dh[ch] - dz[ch]) * k;
+					day[(y * W + x) * 4 + ch] = bow::C8(d + (0.95 - d) * cloud * 0.85);
+					const double n = nz[ch] + (nh[ch] - nz[ch]) * k;
+					night[(y * W + x) * 4 + ch] = bow::C8(n + (0.07 - n) * cloud * 0.5);
+				}
+				day[(y * W + x) * 4 + 3] = night[(y * W + x) * 4 + 3] = 255;
+			}
+		}
+		for (int i = 0; i < 380; ++i) {  // stars, fewer toward the horizon
+			const int x = static_cast<int>(U01(rr) * W), y = static_cast<int>(std::pow(U01(rr), 1.6) * H * 0.85);
+			const double b = 0.4 + U01(rr) * 0.6;
+			for (int ch = 0; ch < 3; ++ch) {
+				night[(y * W + x) * 4 + ch] = bow::C8(b * (ch == 2 ? 1.0 : 0.92));
+			}
+		}
+		if (!g_skyDay) {
+			g_skyDay = Render3D::MakeTexture(W, H, day);
+		}
+		if (!g_skyNight) {
+			g_skyNight = Render3D::MakeTexture(W, H, night);
+		}
+	}
+
+	// the floor, the walls and the sky: made once the textures are there
 	void MakeItems()
 	{
 		if (!g_items.empty()) {
@@ -78,13 +137,58 @@ namespace smithy
 			g_items.push_back(std::move(it));
 		}
 		{
-			bow::Mesh m;  // the stone wall behind the forge
-			bow::Box(m, { Quat{}, { -1.2, 1.6, -6.6 } }, { 11, 3.2, 0.6 });
-			auto it = bow::MeshItem(std::move(m), 101, wall, wallN, 0xffffff, 6, 0.02);
-			it.uv[0] = 4.0f, it.uv[1] = 1.3f;
-			g_items.push_back(std::move(it));
+			// the stone wall behind the forge, carried round: a yard closed in on every side (the stones as the preview's,
+			// about 4 courses to every 11 m along and 1.3 up its height)
+			struct Wall
+			{
+				V    at, size;
+				bool alongX;
+			};
+			const Wall walls[4] = { { { 0.0, 1.6, -6.6 }, { 20.6, 3.2, 0.6 }, true }, { { 0.0, 1.6, 10.0 }, { 20.6, 3.2, 0.6 }, true },
+				{ { -10.0, 1.6, 1.7 }, { 0.6, 3.2, 17.2 }, false }, { { 10.0, 1.6, 1.7 }, { 0.6, 3.2, 17.2 }, false } };
+			int key = 101;
+			for (const auto& w : walls) {
+				bow::Mesh m;
+				bow::Box(m, { Quat{}, w.at }, w.size);
+				auto it = bow::MeshItem(std::move(m), key++, wall, wallN, 0xffffff, 6, 0.02);
+				const double len = w.alongX ? w.size.x : w.size.z;
+				// (a box's long faces run x then y along a wall across, y then z along one down the side)
+				it.uv[0] = static_cast<float>(w.alongX ? len * 4.0 / 11.0 : 1.3);
+				it.uv[1] = static_cast<float>(w.alongX ? 1.3 : len * 4.0 / 11.0);
+				g_items.push_back(std::move(it));
+			}
 		}
-		if (!dirt) {
+		{
+			// the sky over it: a dome, its colour by the hour (day: blue, paler at the horizon, clouds; night: dark)
+			MakeSky();
+			if (g_skyDay && g_skyNight) {
+				bow::Mesh  m;
+				const int  rings = 16, segs = 48;
+				const double Rd = 34.0;
+				const int  b0 = m.base();
+				for (int j = 0; j <= rings; ++j) {
+					const double el = static_cast<double>(j) / rings * kPi / 2 - 0.08;
+					for (int i = 0; i <= segs; ++i) {
+						const double az = static_cast<double>(i) / segs * 2 * kPi;
+						const V      d{ std::cos(el) * std::cos(az), std::sin(el), std::cos(el) * std::sin(az) };
+						m.Vert(V{ 0, 0, 0 } + d * Rd, -d, { -std::sin(az), 0, std::cos(az) }, static_cast<double>(i) / segs * 2.0, 1.0 - static_cast<double>(j) / rings);
+					}
+				}
+				for (int j = 0; j < rings; ++j) {
+					for (int i = 0; i < segs; ++i) {
+						const int a = b0 + j * (segs + 1) + i, b = a + segs + 1;
+						m.Tri(a, b, a + 1);
+						m.Tri(b, b + 1, a + 1);
+					}
+				}
+				auto it = bow::MeshItem(std::move(m), 120, g_skyDay, nullptr, 0xffffff, 1, 0.0);
+				it.unlit = true;
+				it.shadow = false;
+				it.lift[3] = 0.0f;
+				g_items.push_back(std::move(it));
+			}
+		}
+		if (!dirt || !g_skyDay || !g_skyNight) {
 			g_items.clear();  // (the textures aren't there yet: again next frame)
 		}
 	}
@@ -139,6 +243,17 @@ namespace smithy
 			f.lampColor[0] = static_cast<float>(Lin(0xff) * lk), f.lampColor[1] = static_cast<float>(Lin(0xc8) * lk), f.lampColor[2] = static_cast<float>(Lin(0x96) * lk);
 		}
 		Scene::SetPlace(f);
+		for (auto& it : g_items) {
+			if (it.unlit) {
+				// the day's sky by day (dimmer and warmer toward dawn and dusk), the night's by night
+				const bool d = day >= 0.35;
+				it.diffuse = d ? g_skyDay : g_skyNight;
+				const double k = d ? Smooth(0.35, 1.0, day) : 1.0;
+				it.tint[0] = static_cast<float>(d ? 0.55 + 0.45 * k : 1.0);
+				it.tint[1] = static_cast<float>(d ? 0.42 + 0.58 * k : 1.0);
+				it.tint[2] = static_cast<float>(d ? 0.36 + 0.64 * k : 1.0);
+			}
+		}
 		Scene::SetFire(ToLab(kFire), 1.0f);
 		const float fk = static_cast<float>(1.0 - 0.5 * day);
 		Scene::SetFireColor(1.2f * fk, 0.24f * fk, 0.04f * fk, static_cast<float>(10.0 / he::kUnit));
