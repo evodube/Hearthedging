@@ -40,12 +40,14 @@ namespace smithy
 		g_items.clear();
 		const Quat none{};
 		auto       ry = [](double a) { return QAxis({ 0, 1, 0 }, a); };
-		Prop({ "clutter\\blacksmith\\blacksmithforge01\\blacksmithforge01.nif", "clutter\\blacksmith\\blacksmithforge01.nif" }, { -1.9, 0, -4.6 }, ry(0.35));
+		// the forge without its own fire and smoke (ours burns in their place) or its bellows
+		if (const auto id = Prop({ "clutter\\blacksmith\\blacksmithforge01\\blacksmithforge01.nif", "clutter\\blacksmith\\blacksmithforge01.nif" }, { -1.9, 0, -4.6 }, ry(0.35)); id >= 0) {
+			Scene::HideShapes(id, { "fire", "ember", "flame", "smoke", "glow", "fx", "bellows", "coal" });
+		}
 		Prop({ "clutter\\blacksmith\\blacksmithanvil01.nif" }, { -1.55, 0, -1.6 }, ry(0.75));
 		Prop({ "clutter\\blacksmith\\blacksmithnovicehammer01.nif" }, { -1.42, 0.865, -1.7 }, QAxis({ 1, 0, 0 }, kPi / 2) * QAxis({ 0, 0, 1 }, 0.4));
 		Prop({ "clutter\\blacksmith\\blacksmithnovicetongs01.nif" }, { -1.7, 0.852, -1.53 }, ry(1.2));
 		Prop({ "clutter\\blacksmith\\blacksmithworkbench01.nif" }, { 1.55, 0, -1.65 }, ry(-0.5));
-		Prop({ "clutter\\bucket01.nif" }, { -0.5, 0, 0.42 }, ry(0.3));
 		(void)none;
 	}
 
@@ -59,8 +61,6 @@ namespace smithy
 		auto* dirtN = Scene::Texture("textures\\landscape\\dirt02_n.dds");
 		auto* wall = Scene::Texture("textures\\architecture\\farmhouse\\stonewall01.dds");
 		auto* wallN = Scene::Texture("textures\\architecture\\farmhouse\\stonewall01_n.dds");
-		auto* post = Scene::Texture("textures\\architecture\\farmhouse\\woodpost02.dds");
-		auto* postN = Scene::Texture("textures\\architecture\\farmhouse\\woodpost02_n.dds");
 		{
 			bow::Mesh m;  // the floor: 40 m across, the dirt repeated 18 times
 			const Quat q{};
@@ -83,13 +83,6 @@ namespace smithy
 			it.uv[0] = 4.0f, it.uv[1] = 1.3f;
 			g_items.push_back(std::move(it));
 		}
-		{
-			bow::Mesh m;  // and its posts
-			for (double x : { -4.4, 2.2 }) {
-				bow::Box(m, { Quat{}, { x, 1.8, -6.0 } }, { 0.28, 3.6, 0.28 });
-			}
-			g_items.push_back(bow::MeshItem(std::move(m), 102, post, postN, 0xffffff, 8, 0.03));
-		}
 		if (!dirt) {
 			g_items.clear();  // (the textures aren't there yet: again next frame)
 		}
@@ -97,29 +90,57 @@ namespace smithy
 
 	double Lin(int a_c) { return std::pow(a_c / 255.0, 2.2); }
 
-	// The place and its light, each frame: the backdrop and fog, the forge's fire (the key light throwing the shadows,
-	// from behind and to the left, low; its glow a flickering point light), a cold night fill, and a lantern if asked
+	// The place and its light, each frame, by the game's own time of day: by night the preview's (the forge's fire the
+	// light that throws the shadows, from behind and to the left, low; a cold night fill; the dark closing in), by day
+	// the sun across the sky and a daylit haze, dawn and dusk between. A lantern too, if asked.
+	double Day()
+	{
+		auto*        cal = RE::Calendar::GetSingleton();
+		const double h = cal ? cal->GetHour() : 12.0;
+		return Smooth(5.0, 8.0, h) * (1.0 - Smooth(17.5, 20.5, h));
+	}
 	void Place(const V* a_lamp)
 	{
 		MakeItems();
 		Render3D::Frame f;
 		f.own = true;
-		f.fog = static_cast<float>(0.085 * he::kUnit);  // the preview's FogExp2 (0.085 a metre)
-		const V toKey = DirLab(V{ -1.9, 1.35, -4.3 } - V{ 0, 0.6, 0 }).Normalized();
+		auto*        cal = RE::Calendar::GetSingleton();
+		const double hour = cal ? cal->GetHour() : 12.0, day = Day();
+		auto mix = [day](double a, double b) { return static_cast<float>(a + (b - a) * day); };
+		// the backdrop and the fog: night's dark, the day's pale haze
+		const double nightBg[3] = { 0.024, 0.031, 0.043 }, dayBg[3] = { 0.58, 0.66, 0.74 };
+		const double nightFog[3] = { Lin(0x06), Lin(0x08), Lin(0x0b) }, dayFog[3] = { 0.30, 0.38, 0.48 };
+		for (int k = 0; k < 3; ++k) {
+			f.backdrop[k] = mix(nightBg[k], dayBg[k]);
+			f.fogColor[k] = mix(nightFog[k], dayFog[k]);
+		}
+		f.fog = static_cast<float>((0.085 + (0.035 - 0.085) * day) * he::kUnit);  // the preview's FogExp2 (0.085 a metre), thinner by day
+		// the key light: the forge's fire by night, the sun by day (east in the morning, west in the evening)
+		const V      fireDir = DirLab(V{ -1.9, 1.35, -4.3 } - V{ 0, 0.6, 0 }).Normalized();
+		const double t = std::clamp((hour - 6.0) / 12.0, 0.0, 1.0) * kPi;
+		const V      sunDir = V{ -std::cos(t) * 0.8, 0.45, std::sin(t) * 1.1 + 0.25 }.Normalized();
+		const V      toKey = (fireDir * (1 - day) + sunDir * day).Normalized();
 		f.keyDir[0] = static_cast<float>(toKey.x), f.keyDir[1] = static_cast<float>(toKey.y), f.keyDir[2] = static_cast<float>(toKey.z);
 		const double flick = 0.92 + 0.08 * std::sin(g_clock * 7.3) * std::sin(g_clock * 3.1 + 1.0);
-		const double kk = 1.25 * flick;
-		f.keyColor[0] = static_cast<float>(Lin(0xff) * kk), f.keyColor[1] = static_cast<float>(Lin(0x8a) * kk), f.keyColor[2] = static_cast<float>(Lin(0x3c) * kk);
-		f.sky[0] = static_cast<float>(Lin(0x3b) * 0.9), f.sky[1] = static_cast<float>(Lin(0x47) * 0.9), f.sky[2] = static_cast<float>(Lin(0x66) * 0.9);
-		f.ground[0] = static_cast<float>(Lin(0x1c) * 0.6), f.ground[1] = static_cast<float>(Lin(0x14) * 0.6), f.ground[2] = static_cast<float>(Lin(0x0e) * 0.6);
+		const double kk = 1.25 * flick, low = 1.0 - std::abs(std::cos(t)) * 0.45;  // (a low sun warmer and dimmer)
+		const double fire[3] = { Lin(0xff) * kk, Lin(0x8a) * kk, Lin(0x3c) * kk }, sun[3] = { 1.65 * low, 1.52 * low * low, 1.32 * low * low * low };
+		const double nSky[3] = { Lin(0x3b) * 0.9, Lin(0x47) * 0.9, Lin(0x66) * 0.9 }, dSky[3] = { 0.42, 0.5, 0.62 };
+		const double nGnd[3] = { Lin(0x1c) * 0.6, Lin(0x14) * 0.6, Lin(0x0e) * 0.6 }, dGnd[3] = { 0.16, 0.13, 0.1 };
+		for (int k = 0; k < 3; ++k) {
+			f.keyColor[k] = mix(fire[k], sun[k]);
+			f.sky[k] = mix(nSky[k], dSky[k]);
+			f.ground[k] = mix(nGnd[k], dGnd[k]);
+		}
 		if (a_lamp) {
 			const V l = ToLab(*a_lamp);
+			const double lk = 1.6 * (1.0 - 0.6 * day);
 			f.lamp[0] = static_cast<float>(l.x), f.lamp[1] = static_cast<float>(l.y), f.lamp[2] = static_cast<float>(l.z), f.lamp[3] = static_cast<float>(4.0 / he::kUnit);
-			f.lampColor[0] = static_cast<float>(Lin(0xff) * 1.6), f.lampColor[1] = static_cast<float>(Lin(0xc8) * 1.6), f.lampColor[2] = static_cast<float>(Lin(0x96) * 1.6);
+			f.lampColor[0] = static_cast<float>(Lin(0xff) * lk), f.lampColor[1] = static_cast<float>(Lin(0xc8) * lk), f.lampColor[2] = static_cast<float>(Lin(0x96) * lk);
 		}
 		Scene::SetPlace(f);
 		Scene::SetFire(ToLab(kFire), 1.0f);
-		Scene::SetFireColor(1.2f, 0.24f, 0.04f, static_cast<float>(10.0 / he::kUnit));
+		const float fk = static_cast<float>(1.0 - 0.5 * day);
+		Scene::SetFireColor(1.2f * fk, 0.24f * fk, 0.04f * fk, static_cast<float>(10.0 / he::kUnit));
 	}
 
 	// the forge's fire: flames licking over the coals, a glow, embers rising
