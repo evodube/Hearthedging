@@ -152,7 +152,7 @@ namespace Grind
 		Job g_job;
 
 		// the grindstone's watch
-		std::atomic<bool> g_atWheel{ false }, g_pollQueued{ false };
+		std::atomic<bool> g_atWheel{ false }, g_inCrafting{ false };
 		std::map<std::pair<RE::TESBoundObject*, RE::ExtraDataList*>, float> g_snap;
 		double g_lastPoll = 0.0;
 
@@ -333,7 +333,6 @@ namespace Grind
 
 		void Poll()
 		{
-			g_pollQueued = false;
 			std::lock_guard lk(g_mtx);
 			if (!g_atWheel || g_phase != Phase::Idle || !Config::Get().enabled) {
 				return;
@@ -368,6 +367,30 @@ namespace Grind
 			OpenWork();
 		}
 
+		// While a crafting menu is open: once it's the grindstone's, every few frames on the main thread, look for the
+		// weapon it just improved (its improvement level changed in the pack)
+		void PollLoop()
+		{
+			if (!g_inCrafting) {
+				return;
+			}
+			if (!g_atWheel) {
+				if (AtGrindstone()) {
+					std::lock_guard lk(g_mtx);
+					Snapshot();
+					g_atWheel = true;
+					spdlog::info("At the grindstone: {} weapons watched", g_snap.size());
+				}
+			} else {
+				const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+				if (now - g_lastPoll > 0.12) {
+					g_lastPoll = now;
+					Poll();
+				}
+			}
+			SKSE::GetTaskInterface()->AddTask(PollLoop);
+		}
+
 		class MenuWatch final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
 		{
 		public:
@@ -375,15 +398,11 @@ namespace Grind
 			{
 				if (a_e && std::string_view(a_e->menuName.c_str()) == RE::CraftingMenu::MENU_NAME) {
 					if (a_e->opening) {
-						SKSE::GetTaskInterface()->AddTask([] {
-							if (AtGrindstone()) {
-								std::lock_guard lk(g_mtx);
-								Snapshot();
-								g_atWheel = true;
-								spdlog::info("At the grindstone: {} weapons watched", g_snap.size());
-							}
-						});
+						g_inCrafting = true;
+						g_atWheel = false;
+						SKSE::GetTaskInterface()->AddTask(PollLoop);
 					} else {
+						g_inCrafting = false;
 						g_atWheel = false;
 					}
 				}
@@ -1660,15 +1679,6 @@ namespace Grind
 
 	void DrawUi()
 	{
-		// (watching the game's grindstone: look for what it improved, on the main thread, a few times a second)
-		if (g_atWheel && !g_pollQueued) {
-			const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-			if (now - g_lastPoll > 0.15) {
-				g_lastPoll = now;
-				g_pollQueued = true;
-				SKSE::GetTaskInterface()->AddTask([] { Poll(); });
-			}
-		}
 		std::lock_guard lk(g_mtx);
 		if (!Scene::IsOpen() || g_phase == Phase::Idle) {
 			return;
