@@ -6,18 +6,21 @@ and Hearthbrew: the same renderer, overlay and input, and the game's own grindst
 Use a grindstone as always and improve a weapon in the game's own menu. Then:
 
 - **Quick** keeps the game's own improvement, as it is.
-- **Sharpen by Hand** (**Dress by Hand** for maces and warhammers) brings the weapon to the stone, where you do it
-  yourself, the game paused and hushed around you.
+- **Sharpen by Hand** (**Dress by Hand** for maces and warhammers, **Restring by Hand** for bows and crossbows) brings
+  the weapon to the stone, where you do it yourself, the game paused and hushed around you.
 
 | | What you do | What you read it from |
 | --- | --- | --- |
 | Blades (swords, daggers, axes) | Pump the treadle to keep the stone singing, press the edge to it, draw it heel to tip at the right angle until every stretch is keen; turn it over for the other edge | The sparks (a long golden tail is right, short red ones too steep), the edge's colour as it heats |
 | Maces and warhammers | Press each flange (face) to the stone held square until its dents are gone; rocking it rounds it over | The sparks, the face coming up bright |
+| Bows and crossbows | Pull the old string's loops off the nocks (a frayed one sheds, a stuck one needs wiggling, a rotten one snaps), hook the new string on and flex the limbs to seat it, twist it until it touches the brace gauge's notch, wax it end to end, serve its middle | The limbs creaking as they load, the string slipping out of line, its note as it tightens |
 
 ## What it earns
 
 Your Smithing sets the tier, as the game's grindstone does. Every edge (or face) at 100% without blueing the steel earns
-one tier above it (`TierStep`), past Legendary more again (`BeyondLegendary`); blued steel costs a tier. At Legendary
+one tier above it (`TierStep`), past Legendary more again (`BeyondLegendary`); blued steel costs a tier. A bow restrung
+perfectly (seated first time, the brace height on the notch, waxed loop to loop, served tight) earns the same; a limb
+overstressed (bent too far, too long) costs a tier. At Legendary
 the true angle is narrower, the steel heats faster, and a 100% only goes beyond with not one spot blued (a head only
 with its faces kept truly flat).
 
@@ -33,7 +36,8 @@ what it is. `Hearthedging.log` says what was found; `[Edges]` in the INI fixes a
   temper, the angle, dressing faces, and the grade. `src/sim/Detect` finds edges and faces on any mesh.
   `tests/wheel_test.cpp` plays careful and careless smiths at Exquisite and Legendary by script.
 - `src/plugin` - the SKSE plugin. `Grind` watches the grindstone, runs the work and its interface; `Scene` and
-  `Render3D` draw the game's own grindstone and the weapon (Hearthcooking's renderer, with steel's temper colours added);
+  `Render3D` draw the game's own grindstone and the weapon (Hearthcooking's renderer, with steel's temper colours added,
+  and a skinned bow bent on its own bones); `Bow.inl` is the restringing, its cord and tools made in code;
   `GameSound` reads the game's own grindstone, blade and bow sounds from its archives and plays them over the paused game.
 - `tools/make_sounds.py` synthesizes Hearthedging's few own sounds.
 

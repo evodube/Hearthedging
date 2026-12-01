@@ -1688,7 +1688,7 @@ namespace bow
 		g_newHealth = std::max(1.0f, g_job.h1 + delta);
 		g_phase = Phase::Result;
 		g_phaseAt = g_clock;
-		GameSound::Play(GameSound::kImprove, static_cast<float>(kPV * (full ? 1.0 : 0.6)));  // the smithing menu's chime
+		GameSound::Play(GameSound::kImprove, kPV);  // the smithing menu's chime
 		spdlog::info("{}: restrung - fitted {:.0f}%, brace {:.0f}%, waxed {:.0f}%, served {:.0f}%, limb {:.0f}%{}{}", g_job.name, fit * 100, height * 100, waxM * 100,
 			r.served * 100, sound * 100, full ? " (perfect)" : "", over ? " (overstressed)" : "");
 	}
@@ -2193,8 +2193,6 @@ namespace bow
 			tubeOf(*spare, oldM, 0.0032, 0.012);
 		}
 		g_curve.clear();
-		std::array<double, 2> waxAxis{};  // (unused)
-		(void)waxAxis;
 		V strLo, strTop;
 		if (cord) {
 			auto c = *cord;
@@ -2396,7 +2394,7 @@ namespace bow
 		const V lamp = BW.root.q.Rotate({ 0.55, 1.5, 0.9 }) + V{ kBowPos.x, 0, kBowPos.z };
 		Scene::SetFire(ToLab(lamp), 0.35f);
 		Scene::SetFireColor(1.6f, 1.25f, 0.94f);
-		Scene::SetShadowBox(ToLab(VLerp(kBowPos, BW.root.p, 0.5) + V{ 0, 0.6, 0 }), 75.0f, 75.0f);
+		Scene::SetShadowBox(ToLab(VLerp(kBowPos, BW.root.p, 0.5) + V{ 0, 0.6, 0 }), 100.0f, 100.0f);
 	}
 
 	// ---------------------------------------------------------------- the frame: steps, the camera, what's drawn

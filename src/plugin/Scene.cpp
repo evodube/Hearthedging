@@ -57,6 +57,7 @@ namespace Scene
 			{
 				int                                               shapeIndex = -1;
 				std::uint64_t                                     gid = 0, desc = 0;
+				std::vector<std::uint64_t>                        moreGids;  // the other partitions' triangles
 				std::uint32_t                                     stride = 0, vertexCount = 0;
 				bool                                              full = true;
 				std::vector<std::uint8_t>                         raw;
@@ -1804,6 +1805,19 @@ namespace Scene
 				}
 				ss.gid = (reinterpret_cast<std::uint64_t>(bufs.vb) ^ (static_cast<std::uint64_t>(bufs.vertexCount) << 48) ^ (bufs.desc * 0x9E3779B97F4A7C15ull)) + 0x5157;
 				Render3D::RequestGeometry(ss.gid, bufs.vb, bufs.ib, bufs.desc, bufs.vertexCount, bufs.indexCount);
+				// more than one partition: each one's triangles (into the same vertices)
+				if (auto* part = si->skinPartition.get(); part && part->numPartitions > 1) {
+					for (std::uint32_t k = 1; k < part->numPartitions; ++k) {
+						auto* bd = part->partitions[k].buffData;
+						if (!bd || !bd->vertexBuffer || !bd->indexBuffer) {
+							continue;
+						}
+						const std::uint64_t g = ss.gid + 0x9E3779B9ull * (k + 1);
+						Render3D::RequestGeometry(g, reinterpret_cast<::ID3D11Buffer*>(bd->vertexBuffer), reinterpret_cast<::ID3D11Buffer*>(bd->indexBuffer), bufs.desc, bufs.vertexCount,
+							static_cast<std::uint32_t>(part->partitions[k].triangles) * 3);
+						ss.moreGids.push_back(g);
+					}
+				}
 				p.skins.push_back(std::move(ss));
 				for (std::uint32_t i = 0; i < si->skinData->GetBoneCount(); ++i) {
 					auto* b = si->bones[i];
@@ -1826,14 +1840,28 @@ namespace Scene
 				if (!ss.raw.empty()) {
 					continue;
 				}
-				std::vector<float> pos;
-				if (!Render3D::GeometryResult(ss.gid, pos, ss.idx) || !Render3D::GeometryRaw(ss.gid, ss.raw)) {
+				std::vector<float>         pos;
+				std::vector<std::uint16_t> idx;
+				bool                       all = Render3D::GeometryResult(ss.gid, pos, idx);
+				std::vector<std::uint16_t> more;
+				for (const auto g : ss.moreGids) {
+					std::vector<std::uint16_t> i2;
+					if (Render3D::GeometryResult(g, pos, i2)) {
+						more.insert(more.end(), i2.begin(), i2.end());
+					} else {
+						all = false;
+					}
+				}
+				if (!all || !Render3D::GeometryRaw(ss.gid, ss.raw)) {
+					ss.raw.clear();
 					if (++p.skinTries > 900) {
 						spdlog::warn("{}: its skinned mesh never came back from the graphics card", p.model);
 						p.skinState = 3;
 					}
 					return false;
 				}
+				ss.idx = std::move(idx);
+				ss.idx.insert(ss.idx.end(), more.begin(), more.end());
 			}
 			p.skinState = BuildSkin(p) ? 2 : 3;
 			if (p.skinState != 2) {
