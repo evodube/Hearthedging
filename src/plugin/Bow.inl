@@ -1058,10 +1058,9 @@ namespace bow
 	}
 	void Twist(int a_dir, bool a_fine)
 	{
-		if (BS.stage != St::Height) {
+		if (BS.stage != St::Height || !BS.gAdjust) {  // the gauge goes against the grip first, by your hand: twisting doesn't put it there
 			return;
 		}
-		BS.gAdjust = true;
 		BS.twisted = true;
 		BS.tw = Clamp(BS.tw.value_or(BS.n0) + a_dir * (a_fine ? 0.25 : 1.0), 0, BS.n0 + 12);
 		BS.bT = SpanB(0, kCN, Leff());
@@ -1069,7 +1068,7 @@ namespace bow
 	}
 	void LockTune()  // set the brace height
 	{
-		if (BS.stage != St::Height) {
+		if (BS.stage != St::Height || !BS.gAdjust) {  // (not before the gauge is against the grip)
 			return;
 		}
 		BS.hErrSet = std::abs(BS.hErr);
