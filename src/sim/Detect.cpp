@@ -3,6 +3,7 @@
 #include "Detect.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <string>
@@ -87,6 +88,45 @@ namespace he
 				}
 			}
 			return lo <= hi ? hi - lo : kNaN;
+		}
+
+		// how sharp a side of the blade is at y: how thick it is a few millimetres in from its outline, over those millimetres
+		// (an edge comes to a line, under 1; a grip, a wrap or a collar is as thick as it's wide there, 2 and more). a_side +1
+		// the +x side, -1 the -x side
+		double Sharpness(const Cloud& a_c, double a_y, int a_side)
+		{
+			std::vector<std::array<double, 4>> seg;
+			const auto& t = *a_c.tri;
+			double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+			for (std::size_t k = 0; k + 2 < t.size(); k += 3) {
+				double pt[2][2];
+				int    n = 0;
+				for (int e = 0; e < 3 && n < 2; ++e) {
+					const int i = t[k + e], j = t[k + (e + 1) % 3];
+					const double y1 = a_c.y[i], y2 = a_c.y[j];
+					if ((y1 - a_y) * (y2 - a_y) < 0) {
+						const double f = (a_y - y1) / (y2 - y1);
+						pt[n][0] = a_c.x[i] + (a_c.x[j] - a_c.x[i]) * f, pt[n][1] = a_c.z[i] + (a_c.z[j] - a_c.z[i]) * f;
+						++n;
+					}
+				}
+				if (n == 2) {
+					seg.push_back({ pt[0][0], pt[0][1], pt[1][0], pt[1][1] });
+					lo = std::min({ lo, pt[0][0], pt[1][0] }), hi = std::max({ hi, pt[0][0], pt[1][0] });
+				}
+			}
+			if (seg.empty()) {
+				return kNaN;
+			}
+			const double b = std::min(0.003 / kUnit, (hi - lo) * 0.25), xc = a_side > 0 ? hi - b : lo + b;
+			double       zlo = std::numeric_limits<double>::infinity(), zhi = -zlo;
+			for (const auto& s : seg) {
+				if ((s[0] - xc) * (s[2] - xc) <= 0 && s[0] != s[2]) {
+					const double z = s[1] + (s[3] - s[1]) * (xc - s[0]) / (s[2] - s[0]);
+					zlo = std::min(zlo, z), zhi = std::max(zhi, z);
+				}
+			}
+			return zlo <= zhi && b > 0 ? (zhi - zlo) / b : kNaN;
 		}
 
 		std::vector<double> Linspace(double a_a, double a_b, int a_n)
@@ -438,6 +478,114 @@ namespace he
 		}
 	}
 
+	namespace
+	{
+		// Where the maker put blood on the edge is on the blade. When it starts well past where the edge was found to,
+		// and the edge there is sharp, and what lies below it is blunt (a leather wrap, a collar, a long grip, a ricasso: a
+		// replacer greatsword's leather between its guard and its langets), the blade starts where it stops being sharp,
+		// walking down from the blood. Each on its own misleads (blood spills onto guards; some blades are modelled
+		// blunt at the heel); together they agree only when the edge really ran onto the hilt
+		template <class F>
+		void BloodStart(const Cloud& a_c, const Mesh& a_m, const double (&a_r)[3][3], Raw& a_raw, F&& a_log)
+		{
+			if (a_m.blood.size() < 9 || !a_raw.ok) {
+				return;
+			}
+			double b0 = std::numeric_limits<double>::infinity(), b1 = -b0;
+			for (std::size_t i = 0; i + 2 < a_m.blood.size(); i += 3) {
+				const double* p = &a_m.blood[i];
+				const double  y = a_r[1][0] * p[0] + a_r[1][1] * p[1] + a_r[1][2] * p[2];
+				b0 = std::min(b0, y), b1 = std::max(b1, y);
+			}
+			const double y0 = a_raw.y0, y1 = a_raw.y1;
+			if (!(b0 > y0 + 0.02 / kUnit) || b0 >= y1 || b1 < y0 + (y1 - y0) * 0.6) {
+				return;  // not well past it, or not a blade's worth of blood
+			}
+			const double wy0 = a_c.ymin(), wy1 = a_c.ymax(), L = wy1 - wy0;
+			const auto   ys = Linspace(wy0 + L * 0.01, wy1 - L * 0.01, 160);
+			const int    n = static_cast<int>(ys.size());
+			auto         median = [](std::vector<double> v) {
+                std::vector<double> ok;
+                for (double x : v) {
+                    if (Ok(x)) {
+                        ok.push_back(x);
+                    }
+                }
+                return ok.empty() ? kNaN : Median(ok);
+			};
+			std::vector<double> sh[2];
+			for (int s = 0; s < 2; ++s) {
+				sh[s].resize(n);
+				for (int i = 0; i < n; ++i) {
+					sh[s][i] = Sharpness(a_c, ys[i], s == 0 ? 1 : -1);
+				}
+			}
+			auto bladeMedian = [&](int s, double from) {
+				std::vector<double> v;
+				for (int i = 0; i < n; ++i) {
+					if (ys[i] > from && ys[i] < from + (y1 - from) * 0.6) {
+						v.push_back(sh[s][i]);
+					}
+				}
+				return median(v);
+			};
+			// walk down from the blood on each side that's an edge (a spine isn't sharp anywhere)
+			double nw = std::numeric_limits<double>::infinity();
+			for (int s = 0; s < 2; ++s) {
+				const double bm = bladeMedian(s, b0);
+				if (!(bm < 1.5)) {
+					continue;
+				}
+				const double thr = std::max(1.2, 2.5 * bm);
+				int          i = static_cast<int>(std::lower_bound(ys.begin(), ys.end(), b0) - ys.begin());
+				i = std::min(i, n - 1);
+				int last = i, miss = 0;
+				while (i > 0 && ys[i - 1] >= y0) {
+					--i;
+					if (!Ok(sh[s][i]) || sh[s][i] > thr) {
+						if (++miss > 1) {
+							break;
+						}
+					} else {
+						last = i, miss = 0;
+					}
+				}
+				nw = std::min(nw, ys[last]);
+			}
+			if (!(nw > y0 + 0.01 / kUnit) || !std::isfinite(nw)) {
+				return;
+			}
+			// and what's below it is blunt, on every side that's an edge
+			int sides = 0;
+			for (int s = 0; s < 2; ++s) {
+				const double bm = bladeMedian(s, nw);
+				if (!(bm < 1.5)) {
+					continue;
+				}
+				std::vector<double> up;
+				for (int i = 0; i < n; ++i) {
+					if (ys[i] >= (y0 + nw) / 2 && ys[i] < nw) {
+						up.push_back(sh[s][i]);
+					}
+				}
+				const double um = median(up);
+				if (!(um >= std::max(1.8, 3.0 * bm))) {
+					return;
+				}
+				++sides;
+			}
+			if (!sides) {
+				return;
+			}
+			std::vector<double> lo, hi;
+			Profile(a_c, nw, y1, lo, hi);
+			a_raw.y0 = nw;
+			a_raw.x = { hi, lo };
+			a_raw.zc = ZMiddle(a_c, nw);
+			a_log("the edge ran onto the hilt: it starts where the blade is sharp, " + std::to_string(static_cast<int>((nw - y0) * kUnit * 100)) + " cm further up (where its blood starts)");
+		}
+	}
+
 	void Frame::Apply(const double* a_in, double* a_out) const
 	{
 		for (int r = 0; r < 3; ++r) {
@@ -518,8 +666,9 @@ namespace he
 				decision = "axe", conf = ai.ratio <= 1.3 ? 1.0 : 0.35;
 			}
 		} else {
-			const Raw both = BladeEdges(c, 2);
-			auto      m = Metrics(c, both);
+			Raw both = BladeEdges(c, 2);
+			BloodStart(c, a_mesh, R, both, log);
+			auto m = Metrics(c, both);
 			if (m.size() == 2) {
 				const SideMetric& a = m[0].thin >= m[1].thin ? m[0] : m[1];  // the thicker side: maybe a spine
 				const SideMetric& b = m[0].thin >= m[1].thin ? m[1] : m[0];

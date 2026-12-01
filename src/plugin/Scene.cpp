@@ -1526,9 +1526,43 @@ namespace Scene
 		g_shadow[3] = a_halfX, g_shadow[4] = a_halfY;
 	}
 
-	bool Geometry(Id a_id, std::vector<double>& a_pos, std::vector<int>& a_tri)
+	namespace
+	{
+		std::string Lower(const char* a_s)
+		{
+			std::string s = a_s ? a_s : "";
+			std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			return s;
+		}
+		// a weapon's blood-on-the-edge shape: named so (EdgeBlood), or wearing a texture from the game's blood folder
+		bool IsBlood(RE::BSGeometry* a_geo)
+		{
+			if (Lower(a_geo->name.c_str()).find("edgeblood") != std::string::npos) {
+				return true;
+			}
+			auto* prop = a_geo->GetGeometryRuntimeData().shaderProperty.get();
+			if (!prop) {
+				return false;
+			}
+			std::string tex;
+			if (auto* lit = netimmerse_cast<RE::BSLightingShaderProperty*>(prop)) {
+				auto* mat = static_cast<RE::BSLightingShaderMaterialBase*>(lit->material);
+				auto* set = mat ? mat->textureSet.get() : nullptr;
+				tex = Lower(set ? set->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse) : nullptr);
+			} else if (auto* efp = netimmerse_cast<RE::BSEffectShaderProperty*>(prop)) {
+				auto* efm = static_cast<RE::BSEffectShaderMaterial*>(efp->material);
+				tex = Lower(efm ? efm->sourceTexturePath.c_str() : nullptr);
+			}
+			return tex.find("\\blood\\") != std::string::npos || tex.rfind("blood\\", 0) == 0;
+		}
+	}
+
+	bool Geometry(Id a_id, std::vector<double>& a_pos, std::vector<int>& a_tri, std::vector<double>* a_blood, bool a_waitBlood)
 	{
 		a_pos.clear(), a_tri.clear();
+		if (a_blood) {
+			a_blood->clear();
+		}
 		if (!Valid(a_id) || !g_props[a_id].node) {
 			return false;
 		}
@@ -1536,6 +1570,26 @@ namespace Scene
 		bool  all = true;
 		RE::BSVisit::TraverseScenegraphGeometries(p.node.get(), [&](RE::BSGeometry* a_geo) {
 			Buffers bufs;
+			if (a_blood && IsBlood(a_geo)) {  // (hidden, and left out of what's drawn: read for where its blood goes)
+				if (BuffersOf(a_geo, bufs)) {
+					const auto id = (reinterpret_cast<std::uint64_t>(bufs.vb) ^ (static_cast<std::uint64_t>(bufs.vertexCount) << 48) ^ (bufs.desc * 0x9E3779B97F4A7C15ull)) + 0x5157;
+					std::vector<float>         pos;
+					std::vector<std::uint16_t> idx;
+					if (!Render3D::GeometryResult(id, pos, idx)) {
+						Render3D::RequestGeometry(id, bufs.vb, bufs.ib, bufs.desc, bufs.vertexCount, bufs.indexCount);
+						all = all && !a_waitBlood;
+					} else {
+						float rot[9], tr[3], sc;
+						Relative(p.node->world, a_geo->world, rot, tr, sc);
+						for (std::size_t k = 0; k + 2 < pos.size(); k += 3) {
+							for (int i = 0; i < 3; ++i) {
+								a_blood->push_back((rot[i * 3] * pos[k] + rot[i * 3 + 1] * pos[k + 1] + rot[i * 3 + 2] * pos[k + 2]) * sc + tr[i]);
+							}
+						}
+					}
+				}
+				return RE::BSVisit::BSVisitControl::kContinue;
+			}
 			if (!BuffersOf(a_geo, bufs) || !Visible(a_geo, p.node.get()) || LeftOut(p, a_geo)) {
 				return RE::BSVisit::BSVisitControl::kContinue;
 			}

@@ -99,7 +99,8 @@ namespace Scene
 	void SetEye(const hb::Vec3& a_eye, const hb::Vec3& a_at, float a_fovDeg = 38.0f, bool a_snap = false);
 	// Every drawn shape's triangles, in the mesh's own space (what's hidden or left out isn't): read back from the
 	// graphics card, so it takes a frame or two - false until it's all in
-	bool Geometry(Id a_id, std::vector<double>& a_pos, std::vector<int>& a_tri);
+	// a_blood: the blood-on-the-edge shapes' vertices too (hidden till it draws blood), waited for while a_waitBlood
+	bool Geometry(Id a_id, std::vector<double>& a_pos, std::vector<int>& a_tri, std::vector<double>* a_blood = nullptr, bool a_waitBlood = false);
 	void SetShadowBox(const hb::Vec3& a_mid, float a_halfX, float a_halfY);  // where the key light's shadows fall (the scene's extent)
 	void SetFire(const hb::Vec3& a_pos, float a_heat);  // the fire's light; heat 0 is none
 	void SetHaze(const hb::Vec3& a_pos, float a_amount);  // heat shimmer rising from here; 0 is none

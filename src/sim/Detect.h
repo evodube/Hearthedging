@@ -16,6 +16,9 @@ namespace he
 	{
 		std::vector<double> p;    // x y z per vertex (model space, game units)
 		std::vector<int>    tri;  // three per triangle
+		// the weapon's blood-on-the-edge shapes (hidden until it draws blood; most weapons, the game's and mods', have
+		// them): where its maker put blood is on the blade. x y z per vertex, as p; empty if it has none
+		std::vector<double> blood;
 		std::size_t         Count() const { return p.size() / 3; }
 	};
 

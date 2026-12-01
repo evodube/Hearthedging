@@ -823,9 +823,9 @@ namespace Grind
 				}
 				return;
 			}
-			std::vector<double> pos;
+			std::vector<double> pos, blood;
 			std::vector<int>    tri;
-			if (!Scene::Geometry(P.weapon, pos, tri)) {
+			if (!Scene::Geometry(P.weapon, pos, tri, &blood, g_loadT < 1.5)) {  // (its blood shapes waited for a moment)
 				if (g_loadT > 4.0) {
 					spdlog::warn("{}: its mesh never came back from the graphics card - the game's own improvement is kept", g_job.name);
 					RE::SendHUDMessage::ShowHUDMessage("Hearthedging couldn't read this weapon's mesh: the game's own improvement is kept.");
@@ -836,6 +836,7 @@ namespace Grind
 			he::Mesh m;
 			m.p = std::move(pos);
 			m.tri = std::move(tri);
+			m.blood = std::move(blood);
 			g_log.clear();
 			const int skill = std::max(0, TierOf(g_job.h1));
 			if (he::IsBlunt(g_job.kind)) {
