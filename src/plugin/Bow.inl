@@ -327,6 +327,7 @@ namespace bow
 		double                hErr = 0;
 		std::optional<double> hErrSet;
 		double                settle = 0, vib = 0, vibT = 0;
+		bool                  twisted = false;  // the brace height: twisted at least once (it only sets itself after)
 		double                wax[kWaxN]{};
 		double                waxV = 0.5, waxLast = 0.5, waxVel = 0, waxSp = 0;
 		std::optional<double> waxPrev, waxCnt;
@@ -1055,6 +1056,7 @@ namespace bow
 			return;
 		}
 		BS.gAdjust = true;
+		BS.twisted = true;
 		BS.tw = Clamp(BS.tw.value_or(BS.n0) + a_dir * (a_fine ? 0.25 : 1.0), 0, BS.n0 + 12);
 		BS.bT = SpanB(0, kCN, Leff());
 		TickS(a_dir > 0 ? 0.8 : 0.6, 0.5);
@@ -1184,9 +1186,23 @@ namespace bow
 			BS.b = Lerp(BS.b, BS.bStrung.value_or(1.0), 1 - std::exp(-dt * 6));
 			if (!held) {
 				BS.stage = St::Height;
-				BS.tw = BS.n0 + (Rnd01() < 0.5 ? -1 : 1) * (4 + Rnd01() * 4);  // a new string never sits quite right
+				const double dir = Rnd01() < 0.5 ? -1 : 1;
+				BS.tw = BS.n0 + dir * (4 + Rnd01() * 4);  // a new string never sits quite right
 				BS.bT = SpanB(0, kCN, Leff());
 				BS.b = *BS.bT;
+				// and never so nearly right that it would set itself: well outside what counts as close enough
+				for (int k = 0; k < 16; ++k) {
+					PoseBow(BS.b);
+					if (std::abs((BraceHeight() - BW.h0) / BW.h0) > 0.1) {
+						break;
+					}
+					BS.tw = Clamp(*BS.tw + dir, 0, BS.n0 + 12);
+					BS.bT = SpanB(0, kCN, Leff());
+					BS.b = *BS.bT;
+				}
+				PoseBow(BS.b);
+				BS.twisted = false;
+				BS.settle = 0;
 				BS.gAdjust = false;
 				BS.circ = {};
 			}
@@ -1537,6 +1553,7 @@ namespace bow
 					if (d != 0) {
 						const double before = std::round(BS.tw.value_or(BS.n0) * 2);
 						BS.tw = Clamp(BS.tw.value_or(BS.n0) + d / kPi, 0, BS.n0 + 12);
+						BS.twisted = true;
 						if (std::round(*BS.tw * 2) != before) {
 							TickS(d > 0 ? 0.8 : 0.6, 0.5);
 							Rumble(0, 0.08, 20);
@@ -1556,7 +1573,7 @@ namespace bow
 				BS.b = Lerp(BS.b, BS.bT.value_or(BS.b), 1 - std::exp(-dt * 10));
 				PoseBow(BS.b);
 				BS.hErr = (BraceHeight() - BW.h0) / BW.h0;
-				if (BS.gAdjust && !held && std::abs(BS.hErr) <= 0.05) {  // close enough counts once you let go
+				if (BS.gAdjust && BS.twisted && !held && std::abs(BS.hErr) <= 0.05) {  // close enough counts once you let go (and you've twisted it)
 					BS.settle += dt;
 					if (BS.settle > 1.1) {
 						LockTune();
