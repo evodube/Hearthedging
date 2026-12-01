@@ -1599,13 +1599,13 @@ namespace Grind
 			if (g_bt) {
 				const double te = er, ab = std::abs(te);
 				const bool   spike = g_bt->face < static_cast<int>(g_head.faces.size()) && g_head.faces[g_bt->face].type == "spike";
-				t = ab <= 2 ? Tr(spike ? "Flat to the stone" : "Square to the stone") : ab <= 5 ? (te > 0 ? Tr("Tipping forward") : Tr("Tipping back"))
-				    : Tr(spike ? "Off its side: you're blunting the spike" : "Rocking: you're rounding the face");
+				t = ab <= 2 ? (spike ? Tr("Flat to the stone") : Tr("Square to the stone")) : ab <= 5 ? (te > 0 ? Tr("Tipping forward") : Tr("Tipping back"))
+				    : (spike ? Tr("Off its side: you're blunting the spike") : Tr("Rocking: you're rounding the face"));
 				tc = ab <= 2 ? kGoodT : ab <= 5 ? kEmber : kBadT;
 				sub = ab > 2 ? (te > 0 ? Tr(pad ? "push the stick up" : "move the mouse up") : Tr(pad ? "push the stick down" : "move the mouse down"))
-				    : g_work->contact ? (g_bt->faces[g_bt->face].done ? Tr(spike ? "orange sparks: this side is sharp" : "orange sparks: this face is dressed")
-				                                                      : Tr(spike ? "white sparks: sharpening the spike, keep its side flat" : "white sparks: grinding the dents out, hold it square"))
-				                      : Tr(spike ? "press the spike's side to the stone" : "press the face to the stone");
+				    : g_work->contact ? (g_bt->faces[g_bt->face].done ? (spike ? Tr("orange sparks: this side is sharp") : Tr("orange sparks: this face is dressed"))
+				                                                      : (spike ? Tr("white sparks: sharpening the spike, keep its side flat") : Tr("white sparks: grinding the dents out, hold it square")))
+				                      : (spike ? Tr("press the spike's side to the stone") : Tr("press the face to the stone"));
 				needle = Clamp((te + 15) / 30, 0, 1), z0 = 13.0 / 30, zw = 4.0 / 30;
 			} else {
 				t = er > 8 ? Tr("Too steep") : er < -8 ? Tr("Too shallow") : er > 4 ? Tr("A little steep") : er < -4 ? Tr("A little shallow") : Tr("Good angle");
