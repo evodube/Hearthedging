@@ -1061,16 +1061,6 @@ namespace Grind
 				sp.color[0] = s.col[0] * (s.mud ? 1.0f : 3.0f), sp.color[1] = s.col[1] * (s.mud ? 1.0f : 3.0f), sp.color[2] = s.col[2] * (s.mud ? 1.0f : 3.0f), sp.color[3] = a;
 				out.push_back(sp);
 			}
-			// the glow where it bites
-			if (g_sparkRate > 1.0) {
-				Render3D::Sprite gl;
-				const Vec3 c = Cc();
-				gl.pos[0] = static_cast<float>(c.x), gl.pos[1] = static_cast<float>(c.y), gl.pos[2] = static_cast<float>(c.z);
-				gl.kind = Render3D::Sprite::Kind::Glow;
-				gl.size = 2.2f;
-				gl.color[0] = 1.0f, gl.color[1] = 0.65f, gl.color[2] = 0.3f, gl.color[3] = static_cast<float>(std::min(1.0, g_sparkRate / 900.0) * 0.6);
-				out.push_back(gl);
-			}
 			smithy::Fire(out);
 			Scene::SetSprites(std::move(out));
 		}
