@@ -367,10 +367,13 @@ namespace Grind
 			OpenWork();
 		}
 
-		// While a crafting menu is open: once it's the grindstone's, every few frames on the main thread, look for the
-		// weapon it just improved (its improvement level changed in the pack)
-		void PollLoop()
+		// While a crafting menu is open: once it's the grindstone's, a few times a second on the main thread, look for the
+		// weapon it just improved (its improvement level changed in the pack). A little thread of our own asks for each
+		// look (a task that queued itself again would run without end within one frame: the game froze).
+		std::atomic<bool> g_watcher{ false }, g_lookQueued{ false };
+		void PollStep()
 		{
+			g_lookQueued = false;
 			if (!g_inCrafting) {
 				return;
 			}
@@ -383,12 +386,31 @@ namespace Grind
 				}
 			} else {
 				const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-				if (now - g_lastPoll > 0.12) {
+				if (now - g_lastPoll > 0.1) {
 					g_lastPoll = now;
 					Poll();
 				}
 			}
-			SKSE::GetTaskInterface()->AddTask(PollLoop);
+		}
+
+		void StartWatcher()
+		{
+			if (g_watcher.exchange(true)) {
+				return;
+			}
+			std::thread([] {
+				while (g_inCrafting) {
+					std::this_thread::sleep_for(std::chrono::milliseconds(120));
+					if (g_inCrafting && !g_lookQueued.exchange(true)) {
+						if (auto* t = SKSE::GetTaskInterface()) {
+							t->AddTask([] { PollStep(); });
+						} else {
+							g_lookQueued = false;
+						}
+					}
+				}
+				g_watcher = false;
+			}).detach();
 		}
 
 		class MenuWatch final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
@@ -400,7 +422,7 @@ namespace Grind
 					if (a_e->opening) {
 						g_inCrafting = true;
 						g_atWheel = false;
-						SKSE::GetTaskInterface()->AddTask(PollLoop);
+						StartWatcher();
 					} else {
 						g_inCrafting = false;
 						g_atWheel = false;
