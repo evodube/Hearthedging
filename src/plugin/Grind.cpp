@@ -1239,7 +1239,7 @@ namespace Grind
 						g_phase = Phase::Working;
 						g_phaseAt = g_clock;
 						GameSound::Play(GameSound::kOpen, 0.8f * kPV);
-						spdlog::info(IsBow() ? "Restringing {} by hand" : "Sharpening {} by hand", g_job.name);
+						spdlog::info("{} {} by hand", IsBow() ? "Restringing" : "Sharpening", g_job.name);
 					}
 					break;
 				case Act::Quick:
