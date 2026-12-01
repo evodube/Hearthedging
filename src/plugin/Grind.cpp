@@ -425,6 +425,7 @@ namespace Grind
 				Scene::Hide(P.weapon, true);
 			}
 			Scene::SetFire({ -70.0, 40.0, 80.0 }, 0.55f);
+			Scene::SetShadowBox({ 0.0, 90.0, 0.0 }, 60.0f, 70.0f);
 		}
 
 		// the edge's point at u, in the weapon's canonical frame (game units)

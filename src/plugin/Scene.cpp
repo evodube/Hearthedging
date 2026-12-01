@@ -94,6 +94,7 @@ namespace Scene
 		bool     g_placed = false;
 		// a free camera (the grindstone's): an eye and what it looks at, eased; off: the tilted one above
 		bool     g_free = false;
+		float    g_shadow[5]{ 0, 0, 0, 44, 30 };  // where the key light's shadows are cast: middle, half its width and depth
 		hb::Vec3 g_eyeAt, g_eyeWant, g_lookAt, g_lookWant;
 		float    g_fov = 38.0f, g_fovWant = 38.0f;
 
@@ -1324,6 +1325,12 @@ namespace Scene
 		}
 	}
 
+	void SetShadowBox(const hb::Vec3& a_mid, float a_halfX, float a_halfY)
+	{
+		g_shadow[0] = static_cast<float>(a_mid.x), g_shadow[1] = static_cast<float>(a_mid.y), g_shadow[2] = static_cast<float>(a_mid.z);
+		g_shadow[3] = a_halfX, g_shadow[4] = a_halfY;
+	}
+
 	bool Geometry(Id a_id, std::vector<double>& a_pos, std::vector<int>& a_tri)
 	{
 		a_pos.clear(), a_tri.clear();
@@ -1453,10 +1460,11 @@ namespace Scene
 		std::memcpy(f.camPos, g_eye, sizeof(g_eye));
 		std::memcpy(f.camRight, g_right, sizeof(g_right));
 		std::memcpy(f.camUp, g_up, sizeof(g_up));
-		f.shadowCenter[0] = 0.0f;
-		f.shadowCenter[1] = 0.0f;
-		f.shadowHalf[0] = 44.0f;
-		f.shadowHalf[1] = 30.0f;
+		f.shadowCenter[0] = g_shadow[0];
+		f.shadowCenter[1] = g_shadow[1];
+		f.shadowCenter[2] = g_shadow[2];
+		f.shadowHalf[0] = g_shadow[3];
+		f.shadowHalf[1] = g_shadow[4];
 		f.fire[0] = static_cast<float>(g_firePos.x);
 		f.fire[1] = static_cast<float>(g_firePos.y);
 		f.fire[2] = static_cast<float>(g_firePos.z);
