@@ -1069,8 +1069,7 @@ namespace Grind
 				// only near the edge: the way out of it, and the 3 cm the colour fades over going in
 				const Vec3 out = (g_rot * Vec3{ static_cast<double>(g_blade.edges[e].sign), 0, 0 }).Normalized();
 				lk.spot[0] = static_cast<float>(out.x), lk.spot[1] = static_cast<float>(out.y), lk.spot[2] = static_cast<float>(out.z), lk.spot[3] = static_cast<float>(U(0.03));
-				const float gl = static_cast<float>(g_flash * 0.35);  // a glint when it comes keen
-				lk.emissive[0] = gl, lk.emissive[1] = gl * 0.92f, lk.emissive[2] = gl * 0.8f;
+				lk.emissive[0] = lk.emissive[1] = lk.emissive[2] = 0.0f;  // (no flashing)
 			} else if (g_bt) {
 				const auto& f = g_bt->faces[g_bt->face];
 				const double h = f.lost ? 0.9 : f.heat;
@@ -1085,7 +1084,8 @@ namespace Grind
 				for (const auto& g : g_bt->faces) {
 					fl = std::max(fl, g.flash);
 				}
-				lk.emissive[0] = static_cast<float>(fl * 0.6), lk.emissive[1] = static_cast<float>(fl * 0.45), lk.emissive[2] = static_cast<float>(fl * 0.25);
+				(void)fl;
+				lk.emissive[0] = lk.emissive[1] = lk.emissive[2] = 0.0f;  // (no flashing)
 			}
 		}
 
@@ -1231,7 +1231,11 @@ namespace Grind
 			}
 			PlaceWeapon(g_pos, g_rot);
 			TemperLook();
-			smithy::Place(nullptr);
+			{
+				// a lantern hung over the stone, so the steel shows whatever the hour
+				const Vec3 lamp{ 0.35, 1.45, 0.75 };
+				smithy::Place(&lamp);
+			}
 			{
 				auto items = smithy::Items();
 				Scene::SetMeshes(std::move(items));
@@ -1542,6 +1546,13 @@ namespace Grind
 			RichC(dl, F.g17, W * 0.5f, y, Alpha(kInkC, a), Alpha(kInkC, a), sub);
 		}
 
+		// a share as a whole per cent: 100 only once it's truly done (a last dull spot left reads 99, not a rounded 100)
+		int Pct(double a_v, bool a_done)
+		{
+			const int p = static_cast<int>(std::round(a_v * 100));
+			return a_done ? 100 : std::min(p, 99);
+		}
+
 		// ---- #cond: the bottom panel
 		float g_panelTop = 0.0f;
 		void Panel(float W, float H)
@@ -1563,7 +1574,7 @@ namespace Grind
 			dl->AddText(F.g15, F.g15->FontSize, ImVec2(lx, y + (S(20) - F.g15->FontSize) * 0.5f), kDimC, Tr(g_bt ? "Dressed" : "Sharpness").c_str());
 			BarP(dl, bx, y + S(3), bw, S(14), k, kInkC);
 			{
-				const std::string v = fmt::format("{}%", static_cast<int>(std::round(k * 100)));
+				const std::string v = fmt::format("{}%", Pct(k, g_work->AllDone()));
 				dl->AddText(F.g15, F.g15->FontSize, ImVec2(vx + S(60) - TW(F.g15, v), y + (S(20) - F.g15->FontSize) * 0.5f), kInkC, v.c_str());
 			}
 			y += rowH;
@@ -1586,7 +1597,7 @@ namespace Grind
 				};
 				if (g_bl->Count() > 1) {
 					for (int i = 0; i < 2; ++i) {
-						line += fmt::format("{}{}{}", i == g_bl->edge ? "\xe2\x96\xb8 " : "", TrF("Edge {}: {}%", i + 1, static_cast<int>(std::round(g_bl->MeanKeen(i) * 100))), bl(i));
+						line += fmt::format("{}{}{}", i == g_bl->edge ? "\xe2\x96\xb8 " : "", TrF("Edge {}: {}%", i + 1, Pct(g_bl->MeanKeen(i), g_bl->EdgeDone(i))), bl(i));
 						line += "   \xc2\xb7   ";
 					}
 					line += TrF("{} to turn the blade", pad ? Pad().y : "F");

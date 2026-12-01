@@ -1610,8 +1610,8 @@ namespace bow
 				ServeStep(dt, press, held);
 			}
 		}
-		if (BS.stage == St::Serve && BS.serve) {
-			rub = BS.serve->rub;
+		if (BS.stage == St::Serve) {
+			rub = 0;  // (serving: the ticks of the thread laid, nothing ground under them)
 		}
 		Loops(creak * 0.6, crRate, rub * 0.5, BS.stage == St::Serve ? 0.9 : 0.45);
 	}
@@ -1749,7 +1749,17 @@ namespace bow
 			return { at(0.05, 0.8 + ly, 4.2), at(-0.1, 0.92 + ly, 0) };  // the whole bow, tip to tip
 		}
 		if (st == St::Height) {
-			return { at(0.05, 0.98 + ly, 0.95), at(-0.09, 0.9 + ly, 0) };
+			// on the grip, where the gauge goes, and the gauge lying by it: from a little above, square on
+			const V g = GripPoint(), look = VLerp(g, VLerp(g, GaugeRest(), 0.5), 0.5);
+			const V dir = (at(0.05, 0.98 + ly, 0.95) - at(-0.09, 0.9 + ly, 0)).Normalized();
+			return { look + dir * 1.05, look };
+		}
+		if (st == St::Wax) {
+			// the whole string in view, a little closer than the whole bow from afar
+			Nocks();
+			const V mid = VLerp(g_lo, g_up, 0.5);
+			const V dir = (at(0.05, 0.8 + ly, 4.2) - at(-0.1, 0.92 + ly, 0)).Normalized();
+			return { mid + dir * std::max(2.3, 1.75 * BW.strLen), mid };
 		}
 		return { at(0.05, 0.8 + ly, 4.2), at(-0.1, 0.92 + ly, 0) };
 	}
