@@ -40,9 +40,10 @@ namespace smithy
 		g_items.clear();
 		const Quat none{};
 		auto       ry = [](double a) { return QAxis({ 0, 1, 0 }, a); };
-		// the forge without its own fire and smoke (ours burns in their place) or its bellows
+		// the forge without its own fire, smoke and shading over the coals (ours burns in their place), or its bellows and
+		// their rope, pulleys and handle
 		if (const auto id = Prop({ "clutter\\blacksmith\\blacksmithforge01\\blacksmithforge01.nif", "clutter\\blacksmith\\blacksmithforge01.nif" }, { -1.9, 0, -4.6 }, ry(0.35)); id >= 0) {
-			Scene::HideShapes(id, { "fire", "ember", "flame", "smoke", "glow", "fx", "bellows", "coal" });
+			Scene::HideShapes(id, { "fire", "ember", "flame", "smoke", "glow", "fx", "bellows", "coal", "shading", "warp", "rope", "pulley", "handle" });
 		}
 		Prop({ "clutter\\blacksmith\\blacksmithanvil01.nif" }, { -1.55, 0, -1.6 }, ry(0.75));
 		Prop({ "clutter\\blacksmith\\blacksmithnovicehammer01.nif" }, { -1.42, 0.865, -1.7 }, QAxis({ 1, 0, 0 }, kPi / 2) * QAxis({ 0, 0, 1 }, 0.4));
