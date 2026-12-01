@@ -167,6 +167,25 @@ namespace he
 			if (start < 0 || ys[start] - ys[g] > L * 0.12) {  // wide blades (Dwarven): just past the guard
 				start = std::min(static_cast<int>(ys.size()) - 1, g + std::max(2, static_cast<int>(ys.size() * 0.03)));
 			}
+			{  // a second guard past the first: a leather-wrapped ricasso ending in langets (the Steel Greatsword). The edge
+			   // starts past them, not on the leather
+				const int n = static_cast<int>(ys.size());
+				int       pk = -1;
+				double    pw = 0.0;
+				for (int i = start; i < n && ys[i] < ys[start] + L * 0.22; ++i) {
+					if (Ok(w[i]) && w[i] > pw) {
+						pw = w[i], pk = i;
+					}
+				}
+				if (pk > start && Ok(w[start]) && pw > w[start] * 1.8) {
+					for (int i = pk; i < n; ++i) {
+						if (Ok(w[i]) && w[i] < pw * 0.6) {
+							start = i;
+							break;
+						}
+					}
+				}
+			}
 			r.y0 = ys[start] + L * 0.01;
 			r.y1 = y1 - L * 0.004;
 			std::vector<double> lo, hi;

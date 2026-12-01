@@ -153,14 +153,6 @@ namespace Config
 		if (v >= 0.0f) {
 			return std::clamp(v, 0.0f, 0.9f);
 		}
-		// the game's own that need it: the Blade of Woe's grip has no guard to tell it from the blade; the Blades sword's
-		// leather-wrapped collar and its winged mount run on past its guard, a quarter of the way down, before the edge
-		if (n == "bladeofwoe") {
-			return 0.16f;
-		}
-		if (n == "bladessword") {
-			return 0.25f;
-		}
 		return -1.0f;
 	}
 }
