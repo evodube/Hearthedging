@@ -128,7 +128,10 @@ namespace Grind
 		{
 			Vec3 eye, look;
 		};
-		const View kViews[2] = { { { 14.0, 32.67, 86.8 }, { -3.5, 108.3, 42.0 } }, { { 0.0, 48.05, 71.4 }, { 0.0, 102.7, 50.4 } } };
+		// the preview's two views, drawn back a third from what they look at (the preview's felt too close in game)
+		constexpr double kBack = 1.35;
+		View PulledBack(const Vec3& a_eye, const Vec3& a_look) { return { a_look + (a_eye - a_look) * kBack, a_look }; }
+		const View kViews[2] = { PulledBack({ 14.0, 32.67, 86.8 }, { -3.5, 108.3, 42.0 }), PulledBack({ 0.0, 48.05, 71.4 }, { 0.0, 102.7, 50.4 }) };
 
 		// ---------------------------------------------------------------- state
 		std::mutex g_mtx;
