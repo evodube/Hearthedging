@@ -31,6 +31,7 @@ namespace Config
 		float mouseSpeed = 1.0f;
 		float uiScale = 1.0f;
 		bool  sound = true;
+		float master = 0.5f;         // all of it: the Sound slider up in the corner (1 as loud as it comes)
 		float volume = 0.8f;         // the grindstone, the blade, the string
 		float ambience = 0.8f;       // the wheel's loops
 		float effectsVolume = 0.8f;  // menu clicks

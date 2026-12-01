@@ -1940,6 +1940,43 @@ namespace Grind
 			DrawCard(c, W, H);
 		}
 
+		// ---- #top: the preview's Sound slider, in the corner (kept in the INI when you let go of it)
+		bool g_soundDrag = false, g_soundHover = false;
+		void SoundBar(float W, float /*H*/)
+		{
+			auto&       v = Config::Edit();
+			ImFont*     f = F.g16;
+			const std::string lab = Tr("Sound");
+			const float sw = S(120), padX = S(14), gap = S(10), h = S(40);
+			const float w = padX + TW(f, lab) + gap + sw + gap + TW(f, "100%") + padX;
+			const float x0 = W - S(18) - w, y0 = S(16);
+			BeginArea("##sound", ImVec2(x0, y0), ImVec2(w, h));
+			auto* dl = ImGui::GetWindowDrawList();
+			dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), IM_COL32(10, 9, 8, 168), S(2));
+			dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), IM_COL32(235, 229, 214, 71), S(2));
+			dl->AddText(f, f->FontSize, ImVec2(x0 + padX, y0 + (h - f->FontSize) * 0.5f), kInkC, lab.c_str());
+			const float bx0 = x0 + padX + TW(f, lab) + gap, bx1 = bx0 + sw, cy = y0 + h * 0.5f;
+			ImGui::SetCursorScreenPos(ImVec2(bx0 - S(8), y0));
+			ImGui::InvisibleButton("vol", ImVec2(sw + S(16), h));
+			g_soundHover = ImGui::IsWindowHovered();
+			const bool act = ImGui::IsItemActive();
+			if (act) {
+				v.master = std::clamp((ImGui::GetIO().MousePos.x - bx0) / sw, 0.0f, 1.0f);
+				v.master = std::round(v.master * 100.0f) / 100.0f;
+			}
+			if (g_soundDrag && !act) {
+				Config::Save();  // (let go: kept)
+			}
+			g_soundDrag = act;
+			const float k = std::clamp(v.master, 0.0f, 1.0f);
+			dl->AddRectFilled(ImVec2(bx0, cy - S(2)), ImVec2(bx1, cy + S(2)), IM_COL32(255, 255, 255, 40), S(2));
+			dl->AddRectFilled(ImVec2(bx0, cy - S(2)), ImVec2(bx0 + sw * k, cy + S(2)), kEmber, S(2));
+			dl->AddCircleFilled(ImVec2(bx0 + sw * k, cy), S(act ? 8 : 7), act || ImGui::IsItemHovered() ? IM_COL32(255, 255, 255, 255) : kEmber);
+			const std::string pv = fmt::format("{}%", static_cast<int>(std::round(k * 100)));
+			dl->AddText(f, f->FontSize, ImVec2(bx1 + gap, y0 + (h - f->FontSize) * 0.5f), kDimC, pv.c_str());
+			ImGui::End();
+		}
+
 		void ToastLine(float W, float H)
 		{
 			const double age = g_clock - g_toastAt;
@@ -2127,10 +2164,13 @@ namespace Grind
 		default:
 			break;
 		}
+		if (g_phase != Phase::Loading) {
+			SoundBar(W, H);
+		}
 		KeyBar(W, H);
 		ToastLine(W, H);
 		DebugMarks();
-		if (!Overlay::GameCursorShown() && (g_phase != Phase::Working || IsBow())) {
+		if (!Overlay::GameCursorShown() && (g_phase != Phase::Working || IsBow() || g_soundHover || g_soundDrag)) {
 			Ui::Cursor();
 		}
 	}

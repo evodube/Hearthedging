@@ -205,7 +205,7 @@ namespace Audio
 					own = it->second;
 				}
 			}
-			return own * LevelGroup(a_name, cfg);
+			return own * LevelGroup(a_name, cfg) * std::clamp(cfg.master, 0.0f, 1.0f);
 		}
 		float LevelGroup(const std::string& a_name, const Config::Values& cfg)
 		{

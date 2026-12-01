@@ -44,6 +44,14 @@ namespace Menu
 			Changed(UI::SliderFloat(L("Mouse speed").c_str(), &v.mouseSpeed, 0.2f, 3.0f, "%.2f"));
 			Changed(UI::SliderFloat(L("Interface size").c_str(), &v.uiScale, 0.6f, 1.6f, "%.2f"));
 			Changed(UI::Checkbox(L("Sound").c_str(), &v.sound));
+			{
+				float pct = v.master * 100.0f;
+				if (UI::SliderFloat(L("Sound volume").c_str(), &pct, 0.0f, 100.0f, "%.0f%%")) {
+					v.master = pct / 100.0f;
+					g_dirty = true;
+				}
+			}
+			Hint("All of it at once, as the Sound slider in the corner at the grindstone.");
 			Changed(UI::SliderFloat(L("Grindstone and string").c_str(), &v.volume, 0.0f, 2.0f, "%.2f"));
 			Changed(UI::SliderFloat(L("The wheel turning").c_str(), &v.ambience, 0.0f, 2.0f, "%.2f"));
 			Changed(UI::SliderFloat(L("Menu clicks").c_str(), &v.effectsVolume, 0.0f, 2.0f, "%.2f"));
