@@ -1539,6 +1539,10 @@ namespace Scene
 			if (!BuffersOf(a_geo, bufs) || !Visible(a_geo, p.node.get()) || LeftOut(p, a_geo)) {
 				return RE::BSVisit::BSVisitControl::kContinue;
 			}
+			// a glow (an effect shader: Dawnbreaker's sun) isn't the steel: it would make a disc the weapon's width
+			if (auto* prop = a_geo->GetGeometryRuntimeData().shaderProperty.get(); prop && netimmerse_cast<RE::BSEffectShaderProperty*>(prop)) {
+				return RE::BSVisit::BSVisitControl::kContinue;
+			}
 			const auto id = (reinterpret_cast<std::uint64_t>(bufs.vb) ^ (static_cast<std::uint64_t>(bufs.vertexCount) << 48) ^ (bufs.desc * 0x9E3779B97F4A7C15ull)) + 0x5157;
 			std::vector<float>         pos;
 			std::vector<std::uint16_t> idx;
@@ -2260,6 +2264,7 @@ namespace Scene
 				std::memcpy(it.fx, lk.fx, sizeof(it.fx));
 				std::memcpy(it.spot, lk.spot, sizeof(it.spot));
 				std::memcpy(it.edge, lk.edge, sizeof(it.edge));
+				std::memcpy(it.faces, lk.faces, sizeof(it.faces));
 				std::memcpy(it.fx2, lk.fx2, sizeof(it.fx2));
 				std::memcpy(it.glass, lk.glass, sizeof(it.glass));
 				if (lk.glass[3] > 0.5f) {

@@ -67,6 +67,8 @@ cbuffer Object : register(b1)
 	float4 edgeX;       // across the blade
 	float4 edgeY;       // along it
 	float4 edgeP[6];    // 12 points along its edge, heel to tip (x, y in that plane)
+	float4 faceA[8];    // a mace's or warhammer's faces (edgeO.w minus how many): where (xyz), w how far behind it the colour reaches
+	float4 faceB[8];    // which way it faces (xyz), w how far round it (negative: a face, only what faces its way)
 };
 cbuffer Sprite : register(b3)
 {
@@ -238,21 +240,39 @@ float CookAt(float3 n, float3 w)
 	if (cookAxis.w > 2.5) {
 		// along an axis (a blade's heat, heel to tip): xyz the axis over its length, cookRef.xyz where it starts
 		float t = dot(w - cookRef.xyz, cookAxis.xyz), m = 1;
+		if (cookAxis.w < 3.5 && edgeO.w < -0.5) {
+			// a mace's flanges or a warhammer's faces: each its own patch, coloured by its own heat (bands, one a face),
+			// as the preview's: never the haft or the rest of the head
+			float wb = 0, hb = 0;
+			float bands[12] = { cookA.x, cookA.y, cookA.z, cookA.w, cookB.x, cookB.y, cookB.z, cookB.w, cookC.x, cookC.y, cookC.z, cookC.w };
+			[unroll] for (int k = 0; k < 8; ++k) {
+				if (k < (int)(-edgeO.w + 0.5)) {
+					float3 d = w - faceA[k].xyz, fn = faceB[k].xyz;
+					float  depth = dot(d, fn), lat = length(d - fn * depth), reach = faceA[k].w, wide = abs(faceB[k].w);
+					float  wt = smoothstep(-reach, -reach * 0.25, depth) * (1 - smoothstep(wide * 0.6, wide, lat));
+					if (faceB[k].w < 0) wt *= smoothstep(-0.1, 0.5, dot(normalize(n), fn));
+					if (wt > wb) { wb = wt; hb = bands[k]; }
+				}
+			}
+			return hb * wb;
+		}
 		if (cookAxis.w < 3.5 && edgeO.w > 1.5 && spot.w > 0) {
 			// a blade's: along its very edge, however it curves - how far this is from the edge (in the blade's plane),
 			// and how far along it (for the bands, heel to tip)
 			float3 r = w - edgeO.xyz;
 			float2 p = float2(dot(r, edgeX.xyz), dot(r, edgeY.xyz));
 			float  best = 1e9, bu = 0;
+			bool   heel = false;
 			[unroll] for (int k = 0; k < 11; ++k) {
 				float2 a = (k & 1) ? edgeP[k >> 1].zw : edgeP[k >> 1].xy;
 				float2 b = ((k + 1) & 1) ? edgeP[(k + 1) >> 1].zw : edgeP[(k + 1) >> 1].xy;
 				float2 ab = b - a;
-				float  f = saturate(dot(p - a, ab) / max(dot(ab, ab), 1e-6));
+				float  fr = dot(p - a, ab) / max(dot(ab, ab), 1e-6), f = saturate(fr);
 				float  d = length(p - (a + ab * f));
-				if (d < best) { best = d; bu = (k + f) / 11.0; }
+				if (d < best) { best = d; bu = (k + f) / 11.0; heel = k == 0 && fr < 0; }
 			}
-			if (best > spot.w) return 0;
+			// nothing short of where the edge starts: that's the guard, the ricasso, the grip
+			if (best > spot.w || heel) return 0;
 			m = 1 - smoothstep(0, spot.w, best);
 			t = bu;
 		} else if (cookAxis.w < 3.5 && any(cookAxis.xyz != 0)) {
@@ -907,6 +927,7 @@ float4 PSComposite(FSOut i) : SV_Target
 			float         fx2[4];
 			float         glass[4];
 			float         edge[36];
+			float         faces[64];
 		};
 		struct CBSprite
 		{
@@ -2197,6 +2218,7 @@ float4 PSComposite(FSOut i) : SV_Target
 			std::memcpy(ob.fx2, it.fx2, sizeof(ob.fx2));
 			std::memcpy(ob.glass, it.glass, sizeof(ob.glass));
 			std::memcpy(ob.edge, it.edge, sizeof(ob.edge));
+			std::memcpy(ob.faces, it.faces, sizeof(ob.faces));
 			if (it.glass[3] > 0.5f) {
 				ob.glass[3] = g_glassSide;
 			}

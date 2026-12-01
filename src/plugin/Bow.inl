@@ -2396,7 +2396,7 @@ namespace bow
 		Scene::SetSprites(std::move(sprites));
 		// a lantern hung by the workbench
 		const V lamp = BW.root.q.Rotate({ 0.55, 1.5, 0.9 }) + V{ kBowPos.x, 0, kBowPos.z };
-		smithy::Place(&lamp);
+		smithy::Place(Config::Get().lantern ? &lamp : nullptr);
 		Scene::SetShadowBox(ToLab(VLerp(kBowPos, BW.root.p, 0.5) + V{ 0, 0.6, 0 }), 100.0f, 100.0f);
 	}
 

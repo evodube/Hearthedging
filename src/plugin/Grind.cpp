@@ -158,6 +158,30 @@ namespace Grind
 		};
 		Job g_job;
 		bool IsBow() { return g_job.kind == he::Kind::Bow || g_job.kind == he::Kind::Crossbow; }
+		// one of the game's own weapons (Skyrim and its official add-ons), not one a mod adds: an enchanted copy by the
+		// mesh of the weapon it was made from
+		bool GameOwn(const RE::TESObjectWEAP* a_w)
+		{
+			if (a_w && a_w->templateWeapon) {
+				a_w = a_w->templateWeapon;
+			}
+			const auto* f = a_w ? a_w->GetFile(0) : nullptr;
+			if (!f) {
+				return false;
+			}
+			for (const char* own : { "Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm" }) {
+				if (_stricmp(f->fileName, own) == 0) {
+					return true;
+				}
+			}
+			return false;
+		}
+		// the steel colours with heat on this one (the settings: every weapon, only the game's own, or none)
+		bool HeatColours()
+		{
+			const int hc = Config::Get().heatColours;
+			return hc == 0 || (hc == 1 && GameOwn(g_job.weap));
+		}
 
 		// restringing a bow or a crossbow (Bow.inl, at the end)
 		namespace bow
@@ -198,6 +222,7 @@ namespace Grind
 		he::BladeShape            g_blade;
 		he::BluntShape            g_head;
 		Vec3                      g_headOrigin;  // the head frame's origin, in the weapon's model space
+		std::vector<double>       g_faceReach;   // per face: how far behind it its heat colour reaches (metres: past a recess)
 		std::unique_ptr<he::Work> g_work;
 		he::Blade*                g_bl = nullptr;  // (the same, as what it is)
 		he::Blunt*                g_bt = nullptr;
@@ -809,6 +834,28 @@ namespace Grind
 			if (he::IsBlunt(g_job.kind)) {
 				g_head = he::DetectBlunt(m, g_job.kind, g_frame, &g_log);
 				g_headOrigin = Vec3{ g_head.origin[0], g_head.origin[1], g_head.origin[2] };
+				// a face's colour reaches the metal however far it's recessed behind its point (a warhammer's face with a
+				// raised rim, or one sunk in its ring: the Daedric warhammer's): the frontmost metal in its middle
+				g_faceReach.assign(g_head.faces.size(), 0.0);
+				for (std::size_t k = 0; k < g_head.faces.size(); ++k) {
+					const auto& fc = g_head.faces[k];
+					const bool  flange = fc.type == "flange";
+					const double base = flange ? 0.016 : 0.012, wide = flange ? 0.09 : 0.06;
+					const Vec3   fp{ fc.p[0], fc.p[1], fc.p[2] }, fn = Vec3{ fc.n[0], fc.n[1], fc.n[2] }.Normalized();
+					double       front = -1e9;
+					for (std::size_t i = 0; i + 2 < m.p.size(); i += 3) {
+						const Vec3 q{ m.p[i] - g_head.origin[0], m.p[i + 1] - g_head.origin[1], m.p[i + 2] - g_head.origin[2] };
+						const auto row = [&](int r) { return he::kUnit * (g_frame.m[r][0] * q.x + g_frame.m[r][1] * q.y + g_frame.m[r][2] * q.z); };
+						const Vec3 h{ row(0), row(1), row(2) };
+						const Vec3   d = h - fp;
+						const double depth = d.Dot(fn), lat = (d - fn * depth).Length();
+						if (lat < wide * 0.6) {
+							front = std::max(front, depth);
+						}
+					}
+					// (deeper than 3 cm in its middle is a hollow, the Dwarven warhammer's tube of a face: its rim does)
+					g_faceReach[k] = base + (front > -0.03 ? std::max(0.0, -front) : 0.0);
+				}
 				if (g_head.faces.empty()) {
 					spdlog::info("{}: no faces found to dress - the game's own is kept", g_job.name);
 					RE::SendHUDMessage::ShowHUDMessage("Hearthedging found nothing on this head to dress: the game's own improvement is kept.");
@@ -921,8 +968,9 @@ namespace Grind
 			}
 			const auto& sp = g_work->sparks;
 			const double omega = g_work->stone.omega;
-			if (sp.rate > 0.0) {
-				const double n = sp.rate * a_dt + Rnd(0, 1);
+			const double more = Config::Get().sparks;  // (the settings: how many fly)
+			if (sp.rate > 0.0 && more > 0.0) {
+				const double n = sp.rate * a_dt * more + Rnd(0, 1);
 				const Vec3   at = Cc() + (g_bt ? Vec3{ U(g_bt->slide), 0, 0 } : Vec3{});
 				for (int k = 0; k < static_cast<int>(n) && g_sparks.size() < 1400; ++k) {
 					Spark s;
@@ -1055,6 +1103,11 @@ namespace Grind
 				return;
 			}
 			auto& lk = Scene::LookOf(P.weapon);
+			if (!HeatColours()) {
+				lk.cookMode = 0;
+				lk.emissive[0] = lk.emissive[1] = lk.emissive[2] = 0.0f;
+				return;
+			}
 			if (g_bl) {
 				const int e = g_bl->edge;
 				lk.cookMode = 3;
@@ -1088,15 +1141,28 @@ namespace Grind
 				}
 				lk.emissive[0] = lk.emissive[1] = lk.emissive[2] = 0.0f;  // (no flashing)
 			} else if (g_bt) {
-				const auto& f = g_bt->faces[g_bt->face];
-				const double h = f.lost ? 0.9 : f.heat;
+				// each face its own patch, coloured by its own heat (the preview's): not the haft, not the rest of the head
 				lk.cookMode = 3;
 				for (auto& v : lk.cook) {
-					v = static_cast<float>(h * 0.8);
+					v = 0.0f;
 				}
-				lk.cookAxis[0] = lk.cookAxis[1] = lk.cookAxis[2] = 0.0f;  // (all along: one band)
+				const int n = std::min<int>(8, static_cast<int>(std::min(g_bt->faces.size(), g_head.faces.size())));
+				for (int k = 0; k < n; ++k) {
+					const auto& st = g_bt->faces[k];
+					const auto& fc = g_head.faces[k];
+					lk.cook[k] = static_cast<float>((st.lost ? 0.9 : st.heat) * 0.8);
+					const bool flange = fc.type == "flange";
+					const Vec3 p = g_pos + g_rot * Vec3{ U(fc.p[0]), U(fc.p[1]), U(fc.p[2]) };
+					const Vec3 nn = (g_rot * Vec3{ fc.n[0], fc.n[1], fc.n[2] }).Normalized();
+					float*     o = lk.faces + k * 8;
+					o[0] = static_cast<float>(p.x), o[1] = static_cast<float>(p.y), o[2] = static_cast<float>(p.z);
+					o[3] = static_cast<float>(U(k < static_cast<int>(g_faceReach.size()) ? g_faceReach[k] : (flange ? 0.016 : 0.012)));
+					o[4] = static_cast<float>(nn.x), o[5] = static_cast<float>(nn.y), o[6] = static_cast<float>(nn.z);
+					o[7] = static_cast<float>(U(flange ? 0.09 : 0.06) * (flange ? 1.0 : -1.0));
+				}
+				lk.cookAxis[0] = lk.cookAxis[1] = lk.cookAxis[2] = 0.0f;
 				lk.spot[3] = 0.0f;
-				lk.edge[3] = 0.0f;
+				lk.edge[3] = static_cast<float>(-n);
 				// a face coming up bright flashes
 				double fl = 0;
 				for (const auto& g : g_bt->faces) {
@@ -1252,7 +1318,7 @@ namespace Grind
 			{
 				// a lantern hung over the stone, so the steel shows whatever the hour
 				const Vec3 lamp{ 0.35, 1.45, 0.75 };
-				smithy::Place(&lamp);
+				smithy::Place(Config::Get().lantern ? &lamp : nullptr);
 			}
 			{
 				auto items = smithy::Items();

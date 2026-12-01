@@ -64,6 +64,10 @@ namespace Render3D
 		// along), then 12 points along the edge heel to tip in that plane (x, y each): the colours keep to it, however it
 		// curves (a bearded axe's)
 		float edge[36]{};
+		// a mace's or warhammer's faces, for its heat colours (mode 3, edge[3] minus how many, up to 8): each where it is
+		// (xyz) and how far behind it the colour reaches, then which way it faces and how far round it (negative: a
+		// face, only what faces its way). Each face's heat is its band (cook[k])
+		float faces[64]{};
 		float fx2[4]{};                // a liquid's surface rippling, fat glinting on it
 		float glass[4]{};              // fine glass (drawn last, far wall then near): rgb its tint, w on
 

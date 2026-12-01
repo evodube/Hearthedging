@@ -213,10 +213,24 @@ namespace smithy
 	// The place and its light, each frame, by the game's own time of day: by night the preview's (the forge's fire the
 	// light that throws the shadows, from behind and to the left, low; a cold night fill; the dark closing in), by day
 	// the sun across the sky and a daylit haze, dawn and dusk between. A lantern too, if asked.
+	// the hour the smithy is lit by: the game's own, or always day or always night (the settings)
+	double Hour()
+	{
+		switch (Config::Get().light) {
+		case 1:
+			return 13.0;
+		case 2:
+			return 23.0;
+		default:
+			{
+				auto* cal = RE::Calendar::GetSingleton();
+				return cal ? cal->GetHour() : 12.0;
+			}
+		}
+	}
 	double Day()
 	{
-		auto*        cal = RE::Calendar::GetSingleton();
-		const double h = cal ? cal->GetHour() : 12.0;
+		const double h = Hour();
 		return Smooth(5.0, 8.0, h) * (1.0 - Smooth(17.5, 20.5, h));
 	}
 	void Place(const V* a_lamp)
@@ -224,8 +238,7 @@ namespace smithy
 		MakeItems();
 		Render3D::Frame f;
 		f.own = true;
-		auto*        cal = RE::Calendar::GetSingleton();
-		const double hour = cal ? cal->GetHour() : 12.0, day = Day();
+		const double hour = Hour(), day = Day();
 		auto mix = [day](double a, double b) { return static_cast<float>(a + (b - a) * day); };
 		// the backdrop and the fog: night's dark, the day's pale haze
 		const double nightBg[3] = { 0.024, 0.031, 0.043 }, dayBg[3] = { 0.58, 0.66, 0.74 };

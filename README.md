@@ -29,6 +29,8 @@ with its faces kept truly flat).
 There are no weapon lists: the edges are found from the weapon's own mesh (read back from the graphics card), one or
 two, how far they run and their shape, and a mace's flanges or a warhammer's face and back. The game's weapon type says
 what it is. `Hearthedging.log` says what was found; `[Edges]` in the INI fixes an edge that ran onto a grip.
+If a weapon a mod adds shows its heat colours in odd places, the settings can keep them to the game's own weapons
+(or turn them off); the heat bar shows the heat either way.
 
 ## How it's built
 

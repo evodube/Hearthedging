@@ -42,6 +42,7 @@ namespace Scene
 		bool  hideFlat = false; // all but its flattest shape: a pot without the food modelled in it
 		float glass[4]{};          // fine glass: rgb its tint, w on (clear, the room reflected in it)
 		float edge[36]{};          // a blade's edge for its heat colours (see Render3D::Item::edge)
+		float faces[64]{};         // a mace's or warhammer's faces for theirs (see Render3D::Item::faces)
 	};
 
 	void Register();  // kDataLoaded: the menu

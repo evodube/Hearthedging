@@ -42,6 +42,12 @@ namespace Config
 		int   padStyle = 0;  // the controller's button names: 0 Xbox, 1 PlayStation
 		bool  rumble = true; // the controller shakes with the work (a string popping off, the limb loading)
 
+		// the look
+		int   heatColours = 0;  // the steel colouring with heat (straw, bronze, blue): 0 every weapon, 1 only the game's own, 2 none
+		float sparks = 1.0f;    // how many sparks fly (0 none)
+		int   light = 0;        // the smithy's light: 0 the game's time of day, 1 always day, 2 always night
+		bool  lantern = true;   // a lantern hung over the work
+
 		// diagnostics
 		bool debugOverlay = false;  // draws the edges and faces found
 		bool logInput = false;

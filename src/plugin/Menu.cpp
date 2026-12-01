@@ -26,6 +26,22 @@ namespace Menu
 		// a label in the player's language, the English kept as its id (so a translation doesn't move its setting)
 		std::string L(const char* a_english) { return Tr(a_english) + "##" + a_english; }
 
+		// a choice of a few, by name
+		void Choice(const char* a_label, int& a_value, std::initializer_list<const char*> a_names)
+		{
+			const auto* names = a_names.begin();
+			const int   n = static_cast<int>(a_names.size()), cur = std::clamp(a_value, 0, n - 1);
+			if (UI::BeginCombo(L(a_label).c_str(), Tr(names[cur]).c_str())) {
+				for (int k = 0; k < n; ++k) {
+					if (UI::Selectable(L(names[k]).c_str(), cur == k)) {
+						a_value = k;
+						g_dirty = true;
+					}
+				}
+				UI::EndCombo();
+			}
+		}
+
 		void __stdcall Settings()
 		{
 			auto& v = Config::Edit();
@@ -39,6 +55,13 @@ namespace Menu
 			Hint("What one tier above (or below) the game's own improvement is worth. The game's grindstone gives 0.1 a level.");
 			Changed(UI::SliderFloat(L("Beyond Legendary").c_str(), &v.beyondLegendary, 0.0f, 1.0f, "%.2f"));
 			Hint("What a flawless job adds to a weapon that's already Legendary.");
+			UI::SeparatorText(L("The look").c_str());
+			Choice("Heat colours", v.heatColours, { "On every weapon", "Only on the game's own weapons", "Off" });
+			Hint("The steel turning straw, bronze and blue as it heats. The game's own weapons only: none on a weapon a mod adds, whose mesh may not be what Hearthedging expects. The heat bar shows it either way.");
+			Changed(UI::SliderFloat(L("Sparks").c_str(), &v.sparks, 0.0f, 2.0f, "%.2f"));
+			Hint("How many sparks fly. 0 is none (they tell you the angle: the hints and the bar still do).");
+			Choice("Smithy light", v.light, { "The game's time of day", "Always day", "Always night" });
+			Changed(UI::Checkbox(L("A lantern over the work").c_str(), &v.lantern));
 			UI::SeparatorText(L("Controls and sound").c_str());
 			Changed(UI::SliderFloat(L("Zoom").c_str(), &v.zoom, 0.6f, 1.6f, "%.2f"));
 			Changed(UI::SliderFloat(L("Mouse speed").c_str(), &v.mouseSpeed, 0.2f, 3.0f, "%.2f"));
@@ -92,6 +115,7 @@ namespace Menu
 			}
 			UI::Separator();
 			Changed(UI::Checkbox(L("Debug: draw the edges and faces found").c_str(), &v.debugOverlay));
+			Changed(UI::Checkbox(L("Debug: log the keys and buttons").c_str(), &v.logInput));
 			UI::Spacing();
 			UI::Separator();
 			if (UI::Button(L("Save to Hearthedging.ini").c_str())) {

@@ -164,8 +164,30 @@ namespace he
 					break;
 				}
 			}
-			if (start < 0 || ys[start] - ys[g] > L * 0.12) {  // wide blades (Dwarven): just past the guard
-				start = std::min(static_cast<int>(ys.size()) - 1, g + std::max(2, static_cast<int>(ys.size() * 0.03)));
+			if (start < 0 || ys[start] - ys[g] > L * 0.12) {
+				// not narrowing soon past the widest point: a disc of a guard (Dawnbreaker's sun), one that tapers into
+				// the blade (the Daedric dagger's), no guard at all and the wrapped grip the widest (the Shiv), or a wide
+				// blade (Dwarven). The blade starts where it's first about as wide as it is a little further on (an eighth
+				// to a quarter of the weapon's length past the widest point); failing that, just past the guard
+				start = -1;
+				std::vector<double> mid;
+				for (std::size_t i = 0; i < ys.size(); ++i) {
+					if (ys[i] >= ys[g] + L * 0.12 && ys[i] <= ys[g] + L * 0.25 && Ok(w[i])) {
+						mid.push_back(w[i]);
+					}
+				}
+				if (!mid.empty()) {
+					std::nth_element(mid.begin(), mid.begin() + mid.size() / 2, mid.end());
+					const double wb = mid[mid.size() / 2];
+					for (int i = g; i < static_cast<int>(ys.size()) && ys[i] < ys[g] + L * 0.25; ++i) {
+						if (Ok(w[i]) && w[i] <= wb * 1.35) {
+							start = i;
+							break;
+						}
+					}
+				}
+				const int justPast = std::min(static_cast<int>(ys.size()) - 1, g + std::max(2, static_cast<int>(ys.size() * 0.03)));
+				start = start < 0 ? justPast : std::max(start, justPast);
 			}
 			{  // a second guard past the first: a leather-wrapped ricasso ending in langets (the Steel Greatsword). The edge
 			   // starts past them, not on the leather
