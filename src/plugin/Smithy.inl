@@ -52,55 +52,70 @@ namespace smithy
 		(void)none;
 	}
 
-	// the sky's two looks: by day blue overhead, paler to the horizon, with soft clouds; by night deep blue and stars
+	// the sky's two looks: by day blue overhead, paler to the horizon, with clouds; by night deep blue and stars. The
+	// clouds lie on a layer high overhead, seen in perspective (smaller and closer together toward the horizon), so the
+	// texture runs once round the dome: across, all the way round; down, from overhead to the horizon
 	ID3D11ShaderResourceView *g_skyDay = nullptr, *g_skyNight = nullptr;
-	double Noise2(double x, double y, int per)
+	double Hash2(int i, int j)
 	{
-		auto h = [per](int i, int j) {
-			i = ((i % per) + per) % per;
-			std::uint32_t n = static_cast<std::uint32_t>(i * 374761393 + j * 668265263);
-			n = (n ^ (n >> 13)) * 1274126177u;
-			return ((n ^ (n >> 16)) & 0xFFFF) / 65535.0;
-		};
+		std::uint32_t n = static_cast<std::uint32_t>(i) * 374761393u + static_cast<std::uint32_t>(j) * 668265263u;
+		n = (n ^ (n >> 13)) * 1274126177u;
+		return ((n ^ (n >> 16)) & 0xFFFF) / 65535.0;
+	}
+	double Noise2(double x, double y)
+	{
 		const int    xi = static_cast<int>(std::floor(x)), yi = static_cast<int>(std::floor(y));
 		const double fx = x - xi, fy = y - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
-		return Lerp(Lerp(h(xi, yi), h(xi + 1, yi), u), Lerp(h(xi, yi + 1), h(xi + 1, yi + 1), u), v);
+		return Lerp(Lerp(Hash2(xi, yi), Hash2(xi + 1, yi), u), Lerp(Hash2(xi, yi + 1), Hash2(xi + 1, yi + 1), u), v);
+	}
+	double Fbm(double x, double y)
+	{
+		double c = 0, amp = 0.5, f = 1;
+		for (int o = 0; o < 6; ++o) {
+			c += Noise2(x * f + o * 17.3, y * f - o * 9.1) * amp;
+			amp *= 0.5, f *= 2.03;
+		}
+		return c;
 	}
 	void MakeSky()
 	{
 		if (g_skyDay && g_skyNight) {
 			return;
 		}
-		const int                 W = 256, H = 128;
+		const int                 W = 1024, H = 256;
 		std::vector<std::uint8_t> day(W * H * 4), night(W * H * 4);
 		std::mt19937              rr(3);
 		std::uniform_real_distribution<double> U01(0, 1);
 		for (int y = 0; y < H; ++y) {
-			const double v = static_cast<double>(y) / (H - 1);  // 0 overhead .. 1 the horizon
+			const double v = (y + 0.5) / H;               // 0 overhead .. 1 the horizon
+			const double el = (1.0 - v) * kPi / 2;         // its height above the horizon
+			const double dist = 1.0 / std::max(std::tan(el), 0.04);  // how far off the cloud layer is, seen there
+			const double haze = Smooth(0.82, 1.0, v);      // the clouds thin into the haze at the horizon
+			const double k = std::pow(v, 1.5);
 			for (int x = 0; x < W; ++x) {
-				double c = 0, amp = 0.5, f = 4;
-				for (int o = 0; o < 5; ++o) {
-					c += Noise2(x / static_cast<double>(W) * f, y / static_cast<double>(H) * f * 0.5, static_cast<int>(f)) * amp;
-					amp *= 0.5, f *= 2;
-				}
-				const double cloud = Smooth(0.5, 0.78, c) * Smooth(0.0, 0.35, v) * (1.0 - Smooth(0.8, 1.0, v));
-				const double dz[3] = { 0.27, 0.45, 0.74 }, dh[3] = { 0.73, 0.80, 0.86 };
-				const double nz[3] = { 0.015, 0.02, 0.05 }, nh[3] = { 0.05, 0.06, 0.09 };
-				const double k = std::pow(v, 1.6);
+				const double az = (x + 0.5) / W * 2 * kPi;
+				const double px = std::cos(az) * dist * 2.2, py = std::sin(az) * dist * 2.2;
+				const double c = Fbm(px + 40.0, py + 40.0);
+				const double cover = Smooth(0.47, 0.68, c) * (1.0 - haze);
+				const double dense = Smooth(0.6, 0.85, c);
+				const double dz[3] = { 0.22, 0.42, 0.76 }, dh[3] = { 0.70, 0.78, 0.86 };
+				const double nz[3] = { 0.012, 0.018, 0.045 }, nh[3] = { 0.045, 0.055, 0.085 };
 				for (int ch = 0; ch < 3; ++ch) {
-					const double d = dz[ch] + (dh[ch] - dz[ch]) * k;
-					day[(y * W + x) * 4 + ch] = bow::C8(d + (0.95 - d) * cloud * 0.85);
+					const double sky = dz[ch] + (dh[ch] - dz[ch]) * k;
+					const double cloud = (ch == 2 ? 0.97 : 0.95) * (1.0 - 0.28 * dense);  // white tops, greyer where thick
+					day[(y * W + x) * 4 + ch] = bow::C8(sky + (cloud - sky) * cover);
 					const double n = nz[ch] + (nh[ch] - nz[ch]) * k;
-					night[(y * W + x) * 4 + ch] = bow::C8(n + (0.07 - n) * cloud * 0.5);
+					night[(y * W + x) * 4 + ch] = bow::C8(n + (0.06 - n) * cover * 0.6);
 				}
 				day[(y * W + x) * 4 + 3] = night[(y * W + x) * 4 + 3] = 255;
 			}
 		}
-		for (int i = 0; i < 380; ++i) {  // stars, fewer toward the horizon
-			const int x = static_cast<int>(U01(rr) * W), y = static_cast<int>(std::pow(U01(rr), 1.6) * H * 0.85);
-			const double b = 0.4 + U01(rr) * 0.6;
+		for (int i = 0; i < 1400; ++i) {  // stars, fewer toward the horizon
+			const int    x = static_cast<int>(U01(rr) * W), y = static_cast<int>(std::pow(U01(rr), 1.4) * H * 0.9);
+			const double b = 0.35 + U01(rr) * 0.65;
 			for (int ch = 0; ch < 3; ++ch) {
-				night[(y * W + x) * 4 + ch] = bow::C8(b * (ch == 2 ? 1.0 : 0.92));
+				auto& px = night[(y * W + x) * 4 + ch];
+				px = std::max(px, bow::C8(b * (ch == 2 ? 1.0 : 0.9)));
 			}
 		}
 		if (!g_skyDay) {
@@ -163,7 +178,7 @@ namespace smithy
 			MakeSky();
 			if (g_skyDay && g_skyNight) {
 				bow::Mesh  m;
-				const int  rings = 16, segs = 48;
+				const int  rings = 24, segs = 64;
 				const double Rd = 34.0;
 				const int  b0 = m.base();
 				for (int j = 0; j <= rings; ++j) {
@@ -171,7 +186,7 @@ namespace smithy
 					for (int i = 0; i <= segs; ++i) {
 						const double az = static_cast<double>(i) / segs * 2 * kPi;
 						const V      d{ std::cos(el) * std::cos(az), std::sin(el), std::cos(el) * std::sin(az) };
-						m.Vert(V{ 0, 0, 0 } + d * Rd, -d, { -std::sin(az), 0, std::cos(az) }, static_cast<double>(i) / segs * 2.0, 1.0 - static_cast<double>(j) / rings);
+						m.Vert(V{ 0, 0, 0 } + d * Rd, -d, { -std::sin(az), 0, std::cos(az) }, static_cast<double>(i) / segs, 1.0 - std::max(0.0, el) / (kPi / 2));
 					}
 				}
 				for (int j = 0; j < rings; ++j) {
