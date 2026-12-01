@@ -1433,7 +1433,10 @@ namespace bow
 					} else {
 						bT = SpanB(k1, k2, Clamp(Dist(h, lo) + L * (0.003 + 0.0006 * over), L * 0.93, BS.span0));  // it fights you
 						const double span = Dist(lo, nk);
-						const bool   inWin = span <= L * 1.004 && span >= L * 0.988;
+						// and your hand has drawn the loop down that far: a bow whose limbs barely relax unstrung is
+						// already about the string's length tip to tip, and would seat itself as soon as it was caught
+						const bool   pulled = Dist(h, lo) <= L * 1.004 + 0.004;
+						const bool   inWin = pulled && span <= L * 1.004 && span >= L * 0.988;
 						BS.over = span < L * 0.988;
 						BS.seatT = inWin ? BS.seatT + dt : std::max(0.0, BS.seatT - dt * 2);
 						if (span < BW.strLen * 0.965) {
