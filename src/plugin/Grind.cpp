@@ -231,6 +231,56 @@ namespace Grind
 			g_hintAt = g_clock;
 		}
 
+		struct PadNames
+		{
+			const char *a, *b, *x, *y, *lb, *rb, *lt, *rt, *menu, *view;
+		};
+		const PadNames& Pad()
+		{
+			static const PadNames kXbox{ "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Menu", "View" };
+			static const PadNames kPs{ "Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Options", "Share" };
+			return Config::Get().padStyle == 1 ? kPs : kXbox;
+		}
+
+		// the preview's hint lines (<em> is ember); the controller's where they differ
+		std::string HintText(const std::string& a_key)
+		{
+			const bool pad = Overlay::UsingPad();
+			const auto& p = Pad();
+			if (a_key == "start") return pad ? TrF("Hold <em>{}</em> to spin the stone.", p.a) : Tr("Hold <em>Space</em> to spin the stone.");
+			if (a_key == "slow") return pad ? TrF("The stone has slowed. Hold <em>{}</em> to keep it spinning.", p.a) : Tr("The stone has slowed. Hold <em>Space</em> to keep it spinning.");
+			if (a_key == "idle") return pad ? TrF("Squeeze <em>{}</em> to press the blade to the stone. The stick slides and angles it.", p.rt)
+				                            : Tr("Press the blade to the stone with the left mouse button. Move the mouse left and right to slide it, up and down to angle it.");
+			if (a_key == "grind") return pad ? Tr("Push the stick up and down to change the angle. Watch the sparks.") : Tr("Move the mouse up and down to change the angle. Watch the sparks.");
+			if (a_key == "grind-blunt") return Tr("Hold the face <em>square</em> to the stone: keep the gauge in the middle. Rocking it rounds the face over.");
+			if (a_key == "warm") return Tr("The steel is turning straw-coloured. Keep the blade moving.");
+			if (a_key == "lost") return Tr("Blued. That stretch has lost its temper: it will still take an edge, but won't hold it.");
+			if (a_key == "all-done") return Tr("Both edges are keen. Let's see it in the firelight.");
+			if (a_key == "all-done-blunt") return Tr("Every face dressed.");
+			if (a_key == "other-edge") return Tr("The blade turns over to its other edge.");
+			if (a_key == "other-face") return Tr("The head turns to the next face.");
+			if (a_key == "read") return Tr("Held up to the firelight.");
+			if (a_key == "one-edge") return TrF("An axe has one bit. Flip it with <em>[{}]</em> to grind the other face.", pad ? p.y : "F");
+			return {};
+		}
+		std::set<std::string> g_seen;
+		void HintKey(const std::string& a_key, bool a_force = false)
+		{
+			const auto t = HintText(a_key);
+			if (t.empty()) {
+				return;
+			}
+			g_seen.insert(a_key);
+			Hint(a_key.c_str(), t, a_force);
+		}
+		void HintOnce(const std::string& a_key)
+		{
+			if (!g_seen.count(a_key)) {
+				HintKey(a_key, true);
+			}
+		}
+
+
 		enum class Act
 		{
 			ByHand,
@@ -981,55 +1031,6 @@ namespace Grind
 		}
 
 		// ---------------------------------------------------------------- each frame
-		struct PadNames
-		{
-			const char *a, *b, *x, *y, *lb, *rb, *lt, *rt, *menu, *view;
-		};
-		const PadNames& Pad()
-		{
-			static const PadNames kXbox{ "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Menu", "View" };
-			static const PadNames kPs{ "Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Options", "Share" };
-			return Config::Get().padStyle == 1 ? kPs : kXbox;
-		}
-
-		// the preview's hint lines (<em> is ember); the controller's where they differ
-		std::string HintText(const std::string& a_key)
-		{
-			const bool pad = Overlay::UsingPad();
-			const auto& p = Pad();
-			if (a_key == "start") return pad ? TrF("Hold <em>{}</em> to spin the stone.", p.a) : Tr("Hold <em>Space</em> to spin the stone.");
-			if (a_key == "slow") return pad ? TrF("The stone has slowed. Hold <em>{}</em> to keep it spinning.", p.a) : Tr("The stone has slowed. Hold <em>Space</em> to keep it spinning.");
-			if (a_key == "idle") return pad ? TrF("Squeeze <em>{}</em> to press the blade to the stone. The stick slides and angles it.", p.rt)
-				                            : Tr("Press the blade to the stone with the left mouse button. Move the mouse left and right to slide it, up and down to angle it.");
-			if (a_key == "grind") return pad ? Tr("Push the stick up and down to change the angle. Watch the sparks.") : Tr("Move the mouse up and down to change the angle. Watch the sparks.");
-			if (a_key == "grind-blunt") return Tr("Hold the face <em>square</em> to the stone: keep the gauge in the middle. Rocking it rounds the face over.");
-			if (a_key == "warm") return Tr("The steel is turning straw-coloured. Keep the blade moving.");
-			if (a_key == "lost") return Tr("Blued. That stretch has lost its temper: it will still take an edge, but won't hold it.");
-			if (a_key == "all-done") return Tr("Both edges are keen. Let's see it in the firelight.");
-			if (a_key == "all-done-blunt") return Tr("Every face dressed.");
-			if (a_key == "other-edge") return Tr("The blade turns over to its other edge.");
-			if (a_key == "other-face") return Tr("The head turns to the next face.");
-			if (a_key == "read") return Tr("Held up to the firelight.");
-			if (a_key == "one-edge") return TrF("An axe has one bit. Flip it with <em>[{}]</em> to grind the other face.", pad ? p.y : "F");
-			return {};
-		}
-		std::set<std::string> g_seen;
-		void HintKey(const std::string& a_key, bool a_force = false)
-		{
-			const auto t = HintText(a_key);
-			if (t.empty()) {
-				return;
-			}
-			g_seen.insert(a_key);
-			Hint(a_key.c_str(), t, a_force);
-		}
-		void HintOnce(const std::string& a_key)
-		{
-			if (!g_seen.count(a_key)) {
-				HintKey(a_key, true);
-			}
-		}
-
 		// the sounds, as the preview plays them: the game's grindstone loops (the pedal while you pump, the grind while
 		// it bites), the blade's shing when an edge comes keen, the ring of a face, the fail when it blues
 		void Sounds()
