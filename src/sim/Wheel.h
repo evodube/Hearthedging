@@ -126,6 +126,7 @@ namespace he
 		double      lost = 0.0;       // the share of the edge blued
 		double      keen = 0.0, even = 1.0, over = 0.0;  // blades: mean keenness, how even along the edge, steel ground away
 		std::string legMiss;          // Legendary: why a 100% didn't go beyond
+		std::string shortOf;          // every edge keen, but not a full job: why (uneven, steel ground away)
 	};
 
 	class Work
@@ -168,6 +169,7 @@ namespace he
 		int    Count() const override { return static_cast<int>(shape.edges.size()); }
 
 		double Keen(int a_e, int a_i) const;
+		double Geometry(int a_e, int a_i) const;  // 1: its edge formed at the right angle; less, off it (keen only so far)
 		double MeanKeen(int a_e) const;
 		bool   EdgeDone(int a_e) const;
 		double BluedShare(int a_e) const;
@@ -179,7 +181,9 @@ namespace he
 		double     pA[2][kSpots]{};  // how keen (1 done, past 1 ground on)
 		double     heat[2][kSpots]{};
 		double     lost[2][kSpots]{};
-		double     wear[2][kSpots]{};
+		double     wear[2][kSpots]{};    // steel ground away (in keenness: what it took from dull to keen, at the right angle)
+		double     pA0[2][kSpots]{};     // how keen it came (what it needed: 1 - this)
+		double     bev[2][kSpots]{};     // the angle its edge was last formed at, off the right one (degrees)
 		bool       doneMask[2][kSpots]{};
 		bool       edgeDoneOnce[2]{};
 	};
@@ -213,7 +217,7 @@ namespace he
 
 		struct State
 		{
-			double dent = 0.5, dent0 = 0.5, round = 0.0, heat = 0.0;
+			double dent = 0.5, dent0 = 0.5, round = 0.0, heat = 0.0, wear = 0.0;
 			bool   lost = false, done = false;
 			double flash = 0.0;
 		};

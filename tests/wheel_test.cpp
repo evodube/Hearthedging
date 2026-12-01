@@ -65,6 +65,36 @@ namespace
 		return b.Finish();
 	}
 
+	// A careful sweep with a twist: a_firstOff degrees off for the first a_firstSecs, and a_after seconds of grinding on
+	// after the edge is done
+	Result SharpenThen(int a_skill, double a_firstOff, double a_firstSecs, double a_after)
+	{
+		Blade b(Sword(0.8), a_skill, 3);
+		Input in;
+		in.treadle = true;
+		const double dt = 1.0 / 120.0;
+		double       t = 0.0, doneAt = -1.0;
+		while (t < 600) {
+			const double cyc = std::fmod(t, 7.0), a = b.shape.ideal + (t < a_firstSecs ? a_firstOff : 0.0);
+			in.press = cyc < 3.0 ? 1.0 : 0.0;
+			in.water = cyc >= 3.0;
+			in.mx = 0.5 + 0.45 * std::sin(t * 2.0 * 3.14159265 / 2.4);
+			in.my = 1.0 - ((a + 0.5 - 4.0) / 41.0);
+			b.Step(dt, in);
+			if (b.ev.wantTurn) {
+				b.Turn();
+			}
+			if (b.AllDone() && doneAt < 0) {
+				doneAt = t;
+			}
+			if (doneAt >= 0 && t >= doneAt + a_after && in.press == 0.0) {
+				break;
+			}
+			t += dt;
+		}
+		return b.Finish();
+	}
+
 	BluntShape Head(int a_faces)
 	{
 		BluntShape h;
@@ -117,6 +147,16 @@ int main()
 	Check(r.full, "greatsword: the whole edge is reached without the screen's edges");
 	r = Sharpen(Sword(0.25, Kind::WarAxe, 1), 5, 0.0, true);
 	Check(r.full && r.past, "war axe (one edge) at Legendary: beyond");
+
+	// grinding on: a full job needs the steel kept and the bevel true, not just every spot keen at the end
+	r = SharpenThen(3, 0.0, 0.0, 60.0);
+	Check(!r.full && r.tier == 3 && !r.shortOf.empty(), "ground on a minute after it's done at Exquisite: keen, but not a full job (steel)");
+	r = SharpenThen(3, 10.0, 30.0, 0.0);
+	Check(r.full, "begun 10 degrees steep, then put right, at Exquisite: still a full job");
+	r = SharpenThen(5, 10.0, 30.0, 0.0);
+	Check(!r.full, "begun 10 degrees steep at Legendary: too much steel off putting it right");
+	r = Sharpen(Sword(0.8), 3, 6.0, false, 0.45, 300);
+	Check(!r.full, "6 degrees off at Exquisite: the bevel's never true, so never a full job");
 
 	// overheating: held still, pressed hard, no water
 	{

@@ -129,10 +129,24 @@ namespace he
 					pA[e][c + j] *= 0.15;
 				}
 			}
+			for (int i = 0; i < kSpots; ++i) {
+				pA0[e][i] = pA[e][i];
+			}
 		}
 	}
 
-	double Blade::Keen(int a_e, int a_i) const { return std::pow(Clamp(std::min(pA[a_e][a_i], 1.0), 0.0, 1.0), 1.3); }
+	// An edge is the two bevels meeting. Ground at the wrong angle it still comes to an apex, but the wrong one: too steep
+	// and it's blunt, too shallow and it's thin and folds. Keen only so far, till it's ground again at the right angle
+	// (more steel off). Within the tolerance it's true
+	double Blade::Geometry(int a_e, int a_i) const
+	{
+		const double t0 = Legendary() ? 3.0 : 5.0, x = std::max(0.0, std::abs(bev[a_e][a_i]) - t0);
+		return 1.0 - 0.3 * std::min(1.0, x / 10.0);
+	}
+	double Blade::Keen(int a_e, int a_i) const
+	{
+		return std::pow(Clamp(std::min(pA[a_e][a_i], 1.0), 0.0, 1.0), 1.3) * Geometry(a_e, a_i);
+	}
 	double Blade::MeanKeen(int a_e) const
 	{
 		double s = 0.0;
@@ -242,7 +256,9 @@ namespace he
 					ev.spotDone = true;
 					ev.spotU = ui;
 				}
-				wear[e][i] += base * rate * 0.6;
+				const double w = base * rate * 0.6;
+				wear[e][i] += w;
+				bev[e][i] += (er - bev[e][i]) * std::min(1.0, w / 0.15);  // the edge takes the angle it's ground at now
 				heat[e][i] += base * hrate * fastH * (0.5 + 0.5 * sf);
 			}
 		}
@@ -295,25 +311,38 @@ namespace he
 		if (Legendary() && edged && !blued && lostAll > 0.0) {
 			legMiss = "a touch of blue on the edge";  // Legendary: not one spot may have blued
 		}
-		Result r = Grade(skill, edged && legMiss.empty(), blued);
-		r.sharpness = Sharpness();
-		{  // as the preview scores it: keenness, evenness, steel saved
-			double sum = 0, sq = 0, over = 0;
-			int    n = 0;
-			for (int e = 0; e < Count(); ++e) {
-				for (int i = 0; i < kSpots; ++i) {
-					const double k = Keen(e, i);
-					sum += k, sq += k * k, ++n;
-					over += std::clamp((wear[e][i] - 2.2) / 2.0, 0.0, 1.0);
-				}
-			}
-			if (n) {
-				const double mean = sum / n, sd = std::sqrt(std::max(0.0, sq / n - mean * mean));
-				r.keen = mean;
-				r.even = 1.0 - std::clamp(sd * 2.5, 0.0, 1.0);
-				r.over = over / n;
+		// keenness: each spot's, its edge's angle counted. Steel saved: what was ground away past what each spot needed to
+		// come keen from how dull it came (overgrinding, and grinding again what a wrong angle or a rolled edge spoiled).
+		// Evenness: the finished bevel, the same along the edge (as much off everywhere, at the same angle), not just
+		// every spot keen at the end
+		double keen = 0, ex = 0, exx = 0, bv = 0, bvv = 0;
+		int    n = 0;
+		for (int e = 0; e < Count(); ++e) {
+			for (int i = 0; i < kSpots; ++i) {
+				const double x = wear[e][i] - std::max(0.0, 1.0 - std::min(pA0[e][i], 1.0));
+				keen += Keen(e, i), ex += x, exx += x * x, bv += bev[e][i], bvv += bev[e][i] * bev[e][i], ++n;
 			}
 		}
+		double even = 1.0, saved = 1.0;
+		if (n) {
+			keen /= n;
+			const double exM = ex / n, exSd = std::sqrt(std::max(0.0, exx / n - exM * exM));
+			const double bvM = bv / n, bvSd = std::sqrt(std::max(0.0, bvv / n - bvM * bvM));
+			saved = 1.0 - std::clamp((exM - 0.5) / 2.5, 0.0, 1.0);
+			even = 1.0 - std::clamp((exSd - 0.6) / 2.0 + std::max(0.0, bvSd - 1.0) / 4.0, 0.0, 1.0);
+		}
+		// a full job: every spot keen (its edge true), evenly, without grinding steel away. Legendary asks more of both
+		const double evenMin = Legendary() ? 0.8 : 0.7, savedMin = Legendary() ? 0.8 : 0.7;
+		std::string  short_;
+		if (edged && legMiss.empty() && !blued) {
+			short_ = even < evenMin ? "uneven: more ground off some stretches than others" : saved < savedMin ? "too much steel ground away" : "";
+		}
+		Result r = Grade(skill, edged && legMiss.empty() && short_.empty(), blued);
+		r.sharpness = Sharpness();
+		r.keen = keen;
+		r.even = even;
+		r.over = 1.0 - saved;
+		r.shortOf = short_;
 		r.lost = lostAll;
 		r.legMiss = legMiss;
 		return r;
@@ -412,6 +441,8 @@ namespace he
 			const double chatter = stone.omega < 2.5 ? (stone.omega / 2.5) * rng.R(0.3, 1.2) : 1.0, base = press * sf * chatter * a_dt;
 			if (!f.done) {
 				f.dent = std::max(0.0, f.dent - base * 0.2 * aq * (f.lost ? 0.6 : 1.0));
+			} else {
+				f.wear += base * 0.2;  // ground on after it came up bright: steel off it that it didn't need
 			}
 			if (te > rockT) {
 				f.round = std::min(1.0, f.round + base * 0.07 * std::min(1.0, (te - rockT) / 8.0));  // rocked: the face rounds over
@@ -453,11 +484,23 @@ namespace he
 		}
 		lost /= std::max<std::size_t>(1, faces.size());
 		const double flat = Flat();
-		const bool   full = AllDone() && flat > (Legendary() ? 0.95 : 0.85);
-		Result       r = Grade(skill, full, lost > 0.0);
+		// steel saved: worn off each face after it came up bright (a tilt only slows the dressing; rocking it rounds the
+		// face, counted in how flat it stayed)
+		double ex = 0.0;
+		for (const auto& f : faces) {
+			ex += f.wear;
+		}
+		ex /= std::max<std::size_t>(1, faces.size());
+		const double saved = 1.0 - std::clamp((ex - 0.8) / 2.0, 0.0, 1.0);
+		const bool   flatOk = AllDone() && flat > (Legendary() ? 0.95 : 0.85), savedOk = saved >= (Legendary() ? 0.8 : 0.7);
+		Result       r = Grade(skill, flatOk && savedOk, lost > 0.0);
 		r.sharpness = Sharpness();
 		r.flat = flat;
 		r.lost = lost;
+		r.over = 1.0 - saved;
+		if (flatOk && !savedOk && lost <= 0.0) {
+			r.shortOf = "the faces worn back further than they needed";
+		}
 		return r;
 	}
 }

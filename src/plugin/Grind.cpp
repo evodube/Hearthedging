@@ -2045,22 +2045,28 @@ namespace Grind
 				c.rule = TrF("<b>Temper lost.</b> One tier below what your Smithing allows ({}).", al);
 			} else if (!r.legMiss.empty()) {
 				c.rule = TrF("<b>Not quite Legendary.</b> Every edge is keen, but {}. Legendary work has to be flawless to go beyond.", Tr(r.legMiss));
+			} else if (!r.shortOf.empty()) {
+				c.rule = g_bt ? TrF("<b>Dressed, but not a full job:</b> {}. Your Smithing allows <b>{}</b>.", Tr(r.shortOf), al)
+				              : TrF("<b>Keen, but not a full job:</b> {}. Your Smithing allows <b>{}</b>.", Tr(r.shortOf), al);
 			} else {
-				c.rule = g_bt ? TrF("Your Smithing allows <b>{}</b>. Dress every face flat and true to go one tier higher.", al)
-				              : TrF("Your Smithing allows <b>{}</b>. Bring every edge to 100% to go one tier higher.", al);
+				c.rule = g_bt ? TrF("Your Smithing allows <b>{}</b>. Dress every face flat and true, without wearing it away, to go one tier higher.", al)
+				              : TrF("Your Smithing allows <b>{}</b>. Bring every edge to 100%, evenly and at the right angle, to go one tier higher.", al);
 			}
 			if (g_bt) {
 				c.verdict = r.blued ? Tr("Too much heat: a face blued and lost its temper. It will dent again at the first hard blow.")
 				          : r.full  ? Tr("Every face clean, flat and square. It will strike true.")
 				          : r.flat < 0.85 ? Tr("Dressed, but rocked on the stone: the faces have rounded over and will glance off.")
+				          : r.over > 0.3 ? Tr("Dressed, but ground on long after: the faces are worn back further than they needed.")
 				          : r.sharpness < 0.6 ? Tr("Old dents remain. Keep each face on the stone until it comes up bright.") : Tr("Nearly there. A few dents remain.");
-				c.rows = { { N_("Dressed"), r.sharpness }, { N_("Kept flat"), r.flat }, { N_("Temper kept"), 1.0 - r.lost } };
+				c.rows = { { N_("Dressed"), r.sharpness }, { N_("Kept flat"), r.flat }, { N_("Temper kept"), 1.0 - r.lost }, { N_("Steel saved"), 1.0 - r.over } };
 			} else {
 				c.verdict = r.lost > 0.25 ? Tr("Too much heat. Long stretches blued and lost their temper, and that edge won't hold.")
 				          : r.tier < 0 ? (r.keen < 0.25 ? Tr("No better than when you picked it up. The edge still glints all along its length.") : Tr("Not there yet. Keep working the whole length."))
 				          : r.lost > 0.08 ? Tr("Keen in places, but the blued stretches won't hold. Mind the heat next time.")
 				          : r.keen < 0.55 ? Tr("Only part of the way there. Keep working the whole length.")
 				          : r.even < 0.7 ? Tr("Uneven. Some stretches bite and others slide. Draw the whole length evenly.")
+				          : r.over > 0.3 ? Tr("Keen, but ground hard: more steel off than the edge needed. It won't take many more of these.")
+				          : !r.full && r.keen > 0.95 ? Tr("Sharp, but the bevel isn't true in places: ground off the right angle, it won't hold its edge.")
 				          : r.full ? Tr("The edge drinks the light. Not a glint from heel to tip.") : Tr("A good working edge. A few faint glints remain.");
 				c.rows = { { N_("Keenness"), r.keen }, { N_("Evenness"), r.even }, { N_("Temper kept"), 1.0 - r.lost }, { N_("Steel saved"), 1.0 - r.over } };
 			}
