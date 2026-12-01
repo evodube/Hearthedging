@@ -824,9 +824,60 @@ namespace he
 				f.n[0] = sg;
 				f.size = std::max(yhi - ylo, zhi - zlo);
 				f.type = area > 1.2e-3 ? "face" : "point";  // a face is still broad just behind its end; a spike tapers
+				if (f.type == "point") {
+					// a spike (a blade, a pick): how long it runs back to the head, and how steeply it tapers. It's
+					// sharpened laid on its side at that angle, as an edge is, not pressed square as a face
+					double len = 0.0, base = 0.0;
+					for (double d = 0.01; d <= 0.25; d += 0.005) {
+						double y0 = 1e30, y1 = -1e30, z0 = 1e30, z1 = -1e30;
+						int    c = 0;
+						for (auto i : head) {
+							if (std::abs(qx[i] * sg - (ext - d)) < 0.004) {
+								y0 = std::min(y0, qy[i]), y1 = std::max(y1, qy[i]), z0 = std::min(z0, qz[i]), z1 = std::max(z1, qz[i]), ++c;
+							}
+						}
+						if (c < 2) {
+							continue;
+						}
+						const double w = std::max(y1 - y0, z1 - z0);
+						if (w > 0.05) {
+							len = d, base = std::min(w, 0.06);
+							break;
+						}
+					}
+					if (len <= 0.0) {
+						len = 0.08, base = 0.03;
+					}
+					f.length = std::clamp(len, 0.03, 0.2);
+					const double th = std::clamp(std::atan(base * 0.5 / f.length) * 57.29577951308232, 6.0, 25.0);
+					// ground on its two sides, as a blade's two bevels: each side's flank, halfway along, laid flat to the
+					// stone. Held with its side to the stone (the spike along the stone's rim), tipped by its taper
+					// halfway along: where the metal is there (a pick curves), else between its tip and its root
+					const double xm = ext - f.length * 0.5;
+					double       my0 = 1e30, my1 = -1e30, mz0 = 1e30, mz1 = -1e30;
+					int          mc = 0;
+					for (auto i : head) {
+						if (std::abs(qx[i] * sg - xm) < 0.015) {
+							my0 = std::min(my0, qy[i]), my1 = std::max(my1, qy[i]), mz0 = std::min(mz0, qz[i]), mz1 = std::max(mz1, qz[i]), ++mc;
+						}
+					}
+					for (int s : { 1, -1 }) {
+						BluntShape::Face k;
+						k.type = "spike";
+						k.length = f.length;
+						k.p[0] = xm * sg;
+						k.p[1] = mc >= 3 ? (my0 + my1) * 0.5 : f.p[1];
+						k.p[2] = mc >= 3 ? (mz0 + mz1) * 0.5 + s * std::max((mz1 - mz0) * 0.5, 0.006) : f.p[2] + s * base * 0.25;
+						k.n[2] = s;
+						k.angle = -s * sg * th;  // the tilt that lays this flank flat (the head held with dir +1; times dir)
+						k.size = f.length;
+						out.faces.push_back(k);
+					}
+					continue;
+				}
 				out.faces.push_back(f);
 			}
-			std::stable_sort(out.faces.begin(), out.faces.end(), [](const auto& a, const auto& b) { return a.type == "face" && b.type != "face"; });
+			std::stable_sort(out.faces.begin(), out.faces.end(), [](const auto& a, const auto& b) { return a.type == "face" && b.type != "face"; });  // (a spike's two sides stay together)
 		} else {
 			// a mace: one flange per arm, at the arm's tip (peaks of the head's outline round the haft)
 			constexpr int NB = 72;

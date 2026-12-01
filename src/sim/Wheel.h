@@ -195,7 +195,9 @@ namespace he
 		{
 			double      p[3]{}, n[3]{};  // where it is and which way it faces (metres, the head's frame)
 			double      size = 0.0;
-			std::string type = "flange";  // flange, face, point
+			std::string type = "flange";  // flange, face, spike (one side of a spike, or a pick's blade)
+			double      angle = 0.0;      // a spike's side: the tilt (degrees, the head held with dir +1) that lays it flat; else 0 (square)
+			double      length = 0.0;     // a spike: from its tip back to the head
 		};
 		std::vector<Face> faces;
 		double            hy0 = 0.0, hy1 = 0.0, haftR = 0.0;

@@ -18,6 +18,8 @@ namespace Config
 	{
 		bool  enabled = true;   // off: the grindstone is the game's own, as if we weren't here
 		bool  ask = true;       // ask Quick or By Hand after each improvement (off: always by hand)
+		bool  maces = true;      // dress maces by hand (off: a mace's improvement is the game's own)
+		bool  warhammers = true; // dress warhammers by hand (off: the game's own)
 
 		// what it earns, on top of what the game's grindstone gave
 		float tierStep = 0.1f;       // the improvement one tier is worth (the game's own: 0.1 a level)

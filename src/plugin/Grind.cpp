@@ -479,6 +479,10 @@ namespace Grind
 				spdlog::info("  not something sharpened at the stone here: the game's own is kept");
 				return;
 			}
+			if ((found.kind == he::Kind::Mace && !Config::Get().maces) || (found.kind == he::Kind::Warhammer && !Config::Get().warhammers)) {
+				spdlog::info("  {} aren't dressed by hand (settings): the game's own is kept", found.kind == he::Kind::Mace ? "maces" : "warhammers");
+				return;
+			}
 			g_job = found;
 			OpenWork();
 		}
@@ -1594,11 +1598,14 @@ namespace Grind
 			const double er = g_work->angleErr;
 			if (g_bt) {
 				const double te = er, ab = std::abs(te);
-				t = ab <= 2 ? Tr("Square to the stone") : ab <= 5 ? (te > 0 ? Tr("Tipping forward") : Tr("Tipping back")) : Tr("Rocking: you're rounding the face");
+				const bool   spike = g_bt->face < static_cast<int>(g_head.faces.size()) && g_head.faces[g_bt->face].type == "spike";
+				t = ab <= 2 ? Tr(spike ? "Flat to the stone" : "Square to the stone") : ab <= 5 ? (te > 0 ? Tr("Tipping forward") : Tr("Tipping back"))
+				    : Tr(spike ? "Off its side: you're blunting the spike" : "Rocking: you're rounding the face");
 				tc = ab <= 2 ? kGoodT : ab <= 5 ? kEmber : kBadT;
 				sub = ab > 2 ? (te > 0 ? Tr(pad ? "push the stick up" : "move the mouse up") : Tr(pad ? "push the stick down" : "move the mouse down"))
-				             : g_work->contact ? (g_bt->faces[g_bt->face].done ? Tr("orange sparks: this face is dressed") : Tr("white sparks: grinding the dents out, hold it square"))
-				                               : Tr("press the face to the stone");
+				    : g_work->contact ? (g_bt->faces[g_bt->face].done ? Tr(spike ? "orange sparks: this side is sharp" : "orange sparks: this face is dressed")
+				                                                      : Tr(spike ? "white sparks: sharpening the spike, keep its side flat" : "white sparks: grinding the dents out, hold it square"))
+				                      : Tr(spike ? "press the spike's side to the stone" : "press the face to the stone");
 				needle = Clamp((te + 15) / 30, 0, 1), z0 = 13.0 / 30, zw = 4.0 / 30;
 			} else {
 				t = er > 8 ? Tr("Too steep") : er < -8 ? Tr("Too shallow") : er > 4 ? Tr("A little steep") : er < -4 ? Tr("A little shallow") : Tr("Good angle");
@@ -1689,7 +1696,9 @@ namespace Grind
 			} else {
 				for (int i = 0; i < g_bt->Count(); ++i) {
 					const auto& f = g_bt->faces[i];
-					const std::string nm = g_head.mace ? TrF("Flange {}", i + 1) : g_head.faces[i].type == "face" ? (g_bt->Count() > 1 && i > 0 && g_head.faces[0].type == "face" ? Tr("Back face") : Tr("Face")) : Tr("Spike");
+					const std::string nm = g_head.mace ? TrF("Flange {}", i + 1)
+					                     : g_head.faces[i].type == "face" ? (g_bt->Count() > 1 && i > 0 && g_head.faces[0].type == "face" ? Tr("Back face") : Tr("Face"))
+					                     : (i > 0 && g_head.faces[i - 1].type == "spike" ? Tr("Spike, other side") : Tr("Spike"));
 					line += fmt::format("{}{}: {}{}", i == g_bt->face ? "\xe2\x96\xb8 " : "", nm, f.done ? std::string("\xe2\x9c\x93") : fmt::format("{}%", static_cast<int>(std::round(g_bt->Progress(i) * 100))),
 						f.round > 0.2 ? Tr(" (rounded)") : "");
 					line += "   \xc2\xb7   ";
@@ -1707,6 +1716,9 @@ namespace Grind
 					what = TrF("{} flanges", g_head.faces.size());
 				} else {
 					for (std::size_t i = 0; i < g_head.faces.size(); ++i) {
+						if (i > 0 && g_head.faces[i].type == "spike" && g_head.faces[i - 1].type == "spike") {
+							continue;  // (a spike's two sides: one spike)
+						}
 						what += (i ? " + " : "") + Tr(g_head.faces[i].type == "face" ? "face" : "spike");
 					}
 				}

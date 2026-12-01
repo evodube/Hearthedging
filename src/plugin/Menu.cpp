@@ -50,6 +50,10 @@ namespace Menu
 			Hint("Off: the grindstone is the game's own.");
 			Changed(UI::Checkbox(L("Ask each time").c_str(), &v.ask));
 			Hint("After each improvement: Quick (the game's own) or Sharpen by Hand. Off: always by hand.");
+			Changed(UI::Checkbox(L("Dress maces by hand").c_str(), &v.maces));
+			Hint("Off: a mace's improvement at the grindstone is the game's own, with no work at the stone.");
+			Changed(UI::Checkbox(L("Dress warhammers by hand").c_str(), &v.warhammers));
+			Hint("Off: a warhammer's improvement at the grindstone is the game's own, with no work at the stone.");
 			UI::SeparatorText(L("What it earns").c_str());
 			Changed(UI::SliderFloat(L("One tier").c_str(), &v.tierStep, 0.0f, 0.3f, "%.2f"));
 			Hint("What one tier above (or below) the game's own improvement is worth. The game's grindstone gives 0.1 a level.");

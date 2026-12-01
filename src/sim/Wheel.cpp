@@ -411,16 +411,18 @@ namespace he
 	{
 		ev = {};
 		sparks = {};
-		// up and down rocks the face on the stone (level is square), left and right slides it across
-		tilt = Lerp(tilt, (a_in.my - 0.5) * 30.0 * kDeg, Ease(12, a_dt));
+		// up and down rocks the face on the stone (level is square), left and right slides it across. A spike is laid on
+		// its side at its own taper (its flank flat to the stone): the mouse's middle is that angle, as a face's is square
+		const double target = face < static_cast<int>(shape.faces.size()) ? shape.faces[face].angle * dir : 0.0;
+		tilt = Lerp(tilt, (target + (a_in.my - 0.5) * 30.0) * kDeg, Ease(12, a_dt));
 		slide = Lerp(slide, (a_in.mx - 0.5) * 2.0 * Stone::kHalfWidth * 0.6, Ease(12, a_dt));
 		pressT = faces.empty() ? 0.0 : a_in.press;
 		press = Lerp(press, pressT, Ease(16, a_dt));
 		const int turns0 = stone.turns;
 		stone.Step(a_dt, a_in.treadle, press * (contact ? 0.6 : 0.0), a_in.water);
 		ev.thunk = stone.turns != turns0;
-		const double sf = stone.SpeedFactor(), te = std::abs(tilt) / kDeg, rockT = Legendary() ? 3.0 : 5.0;
-		angleErr = tilt / kDeg;
+		const double sf = stone.SpeedFactor(), te = std::abs(tilt / kDeg - target), rockT = Legendary() ? 3.0 : 5.0;
+		angleErr = tilt / kDeg - target;
 		contact = press > 0.08 && stone.omega > 0.4;
 		if (faces.empty()) {
 			return;

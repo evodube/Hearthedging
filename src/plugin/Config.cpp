@@ -70,6 +70,8 @@ namespace Config
 		auto f = [](float a_v) { return fmt::format("{:.2f}", a_v); };
 		put("General", "Enabled", v.enabled ? "1" : "0");
 		put("General", "Ask", v.ask ? "1" : "0");
+		put("General", "DressMaces", v.maces ? "1" : "0");
+		put("General", "DressWarhammers", v.warhammers ? "1" : "0");
 		put("Rewards", "TierStep", f(v.tierStep));
 		put("Rewards", "BeyondLegendary", f(v.beyondLegendary));
 		put("View", "Zoom", f(v.zoom));
@@ -102,6 +104,8 @@ namespace Config
 		Values v;
 		v.enabled = Bool("General", "Enabled", v.enabled);
 		v.ask = Bool("General", "Ask", v.ask);
+		v.maces = Bool("General", "DressMaces", v.maces);
+		v.warhammers = Bool("General", "DressWarhammers", v.warhammers);
 		v.tierStep = std::clamp(Float("Rewards", "TierStep", v.tierStep), 0.0f, 1.0f);
 		v.beyondLegendary = std::clamp(Float("Rewards", "BeyondLegendary", v.beyondLegendary), 0.0f, 3.0f);
 		v.zoom = std::clamp(Float("View", "Zoom", v.zoom), 0.5f, 2.0f);
