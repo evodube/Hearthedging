@@ -39,6 +39,7 @@ namespace Overlay
 		// a controller: the left stick moves the pointer (the right one finely), A is the left button
 		std::atomic<float> g_stickL[2]{}, g_stickR[2]{};
 		std::atomic<bool>  g_padHeld{ false }, g_usingPad{ false };
+		std::atomic<int>   g_wheel{ 0 };  // notches turned since the lab last asked
 		// stirring or turning with the right stick: the pointer goes round a centre on the screen, where the stick points
 		std::atomic<bool>  g_orbit{ false };
 		std::atomic<float> g_orbitC[2]{}, g_orbitR{ 0.0f };
@@ -115,6 +116,7 @@ namespace Overlay
 					if (code == MouseKey::kWheelUp || code == MouseKey::kWheelDown) {
 						if (down) {
 							Push({ InputMsg::Kind::Wheel, 0.0f, code == MouseKey::kWheelUp ? 1.0f : -1.0f });
+							g_wheel += code == MouseKey::kWheelUp ? 1 : -1;
 						}
 					} else if (code <= 2) {
 						g_held[code] = down;
@@ -154,10 +156,15 @@ namespace Overlay
 						std::lock_guard lk(g_inputMtx);
 						g_presses.push_back({ g_mx.load(), g_my.load(), 0, down, down && g_uiHover.load() });
 					} else if (down) {
-						// the keyboard's keys: B / Start Esc, Y Tab (put it down / leave), X help (H), Back the sound panel
+						// the keyboard's keys: B Esc (stop), Start Enter (done), Y F, X H, Back the sound panel, the pad's
+						// up and down the arrow keys' (up is the view, C, too)
 						int key = 0;
-						if (code == Pad::kB || code == Pad::kStart) {
+						if (code == Pad::kB) {
 							key = 0x01;
+						} else if (code == Pad::kStart) {
+							key = 0x1C;
+						} else if (code == Pad::kDown) {
+							key = 0xD0;
 						} else if (code == Pad::kY) {
 							key = 0x21;  // F: turn the blade (the next face)
 						} else if (code == Pad::kX) {
@@ -559,6 +566,56 @@ namespace Overlay
 	}
 
 	bool UsingPad() { return g_usingPad; }
+	int  TakeWheel() { return g_wheel.exchange(0); }
+
+	// The controller's rumble, through XInput (found at run time: nothing linked)
+	namespace
+	{
+		struct XVib
+		{
+			WORD l, r;
+		};
+		using XSetState = DWORD(WINAPI*)(DWORD, XVib*);
+		XSetState g_xset = nullptr;
+		bool      g_xtried = false;
+		double    g_rumbleEnd = 0.0;
+		bool      g_rumbling = false;
+		double    NowS() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+		void      SetVib(float a_strong, float a_weak)
+		{
+			if (!g_xtried) {
+				g_xtried = true;
+				for (const char* dll : { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" }) {
+					if (auto* h = ::GetModuleHandleA(dll) ? ::GetModuleHandleA(dll) : ::LoadLibraryA(dll)) {
+						g_xset = reinterpret_cast<XSetState>(::GetProcAddress(h, "XInputSetState"));
+						if (g_xset) {
+							break;
+						}
+					}
+				}
+			}
+			if (g_xset) {
+				XVib v{ static_cast<WORD>(std::clamp(a_strong, 0.0f, 1.0f) * 65535.0f), static_cast<WORD>(std::clamp(a_weak, 0.0f, 1.0f) * 65535.0f) };
+				g_xset(0, &v);
+			}
+		}
+	}
+	void Rumble(float a_strong, float a_weak, float a_ms)
+	{
+		if (!g_usingPad || !Config::Get().rumble) {
+			return;
+		}
+		SetVib(a_strong, a_weak);
+		g_rumbling = true;
+		g_rumbleEnd = NowS() + a_ms / 1000.0;
+	}
+	void RumbleTick()
+	{
+		if (g_rumbling && NowS() > g_rumbleEnd) {
+			g_rumbling = false;
+			SetVib(0.0f, 0.0f);
+		}
+	}
 	bool KeyHeld(int a_scan) { return a_scan >= 0 && a_scan < 256 && g_keyHeld[a_scan].load(); }
 
 	void SetStickOrbit(bool a_on, float a_cx, float a_cy, float a_r)

@@ -184,15 +184,17 @@ namespace Ui
 		F.g14 = load("BarlowCondensed-Medium.ttf", "arialn.ttf", 14.0f, kText);
 		F.g15 = load("BarlowCondensed-Medium.ttf", "arialn.ttf", 15.0f, kText);
 		F.g15b = load("BarlowCondensed-SemiBold.ttf", "arialnb.ttf", 15.0f, kText);
+		F.g16 = load("BarlowCondensed-Medium.ttf", "arialn.ttf", 16.0f, kText);
 		F.g17 = load("BarlowCondensed-Medium.ttf", "arialn.ttf", 17.0f, kText);
 		F.g18 = load("BarlowCondensed-Medium.ttf", "arialn.ttf", 18.0f, kText);
 		F.g19 = load("BarlowCondensed-Medium.ttf", "arialn.ttf", 19.0f, kText);
 		F.g21 = load("BarlowCondensed-Medium.ttf", "arialn.ttf", 21.0f, kText);
 		F.g34 = load("BarlowCondensed-SemiBold.ttf", "arialnb.ttf", 34.0f, kText);
+		F.g30 = load("BarlowCondensed-SemiBold.ttf", "arialnb.ttf", 30.0f, kText);
 		F.g46 = load("BarlowCondensed-Medium.ttf", "arialn.ttf", 46.0f, kText);
 		ImFont* any = F.sans ? F.sans : io.Fonts->AddFontDefault();
 		for (ImFont** f : { &F.sans, &F.sansSemi, &F.tiny, &F.menu, &F.toastLong, &F.toast, &F.titleMid, &F.title, &F.book, &F.bookIt, &F.bookSC, &F.bookSCsm,
-				 &F.hand, &F.handBig, &F.g13, &F.g14, &F.g15, &F.g15b, &F.g17, &F.g18, &F.g19, &F.g21, &F.g34, &F.g46 }) {
+				 &F.hand, &F.handBig, &F.g13, &F.g14, &F.g15, &F.g15b, &F.g16, &F.g17, &F.g18, &F.g19, &F.g21, &F.g30, &F.g34, &F.g46 }) {
 			if (!*f) {
 				*f = any;
 			}

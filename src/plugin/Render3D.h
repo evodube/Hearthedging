@@ -61,7 +61,19 @@ namespace Render3D
 		float spot[4]{};               // where the flour is (middle, radius; 0: all over)
 		float fx2[4]{};                // a liquid's surface rippling, fat glinting on it
 		float glass[4]{};              // fine glass (drawn last, far wall then near): rgb its tint, w on
+
+		// Vertices (and indices) of our own, in desc's layout, sent this frame: a bow bent by its bones, a string, a tool
+		// made in code. Kept in buffers of ours from frame to frame by dynKey (one per thing drawn this way).
+		std::shared_ptr<const std::vector<std::uint8_t>>  dynVerts;
+		std::shared_ptr<const std::vector<std::uint16_t>> dynIdx;
+		std::uint64_t                                     dynKey = 0;
 	};
+
+	// The vertex layout of the meshes made in code: position (4 floats), uv (2 halves), normal and tangent (4 bytes
+	// each; the bitangent's x in the position's w, its y and z in the normal's and tangent's w). 28 bytes.
+	inline constexpr std::uint64_t kOwnDesc = 7ull | (0ull << 4) | (4ull << 8) | (5ull << 16) | (6ull << 20) |
+	                                          ((1ull | 2ull | 8ull | 16ull | 0x400ull) << 44);
+	inline constexpr std::uint32_t kOwnStride = 28;
 
 	struct Sprite
 	{
@@ -126,6 +138,11 @@ namespace Render3D
 	bool GeometryResult(std::uint64_t a_id, std::vector<float>& a_positions, std::vector<std::uint16_t>& a_indices);
 	// An index buffer of our own (16-bit), for drawing part of a mesh; null if the graphics card isn't ready yet
 	ID3D11Buffer* MakeIndexBuffer(const std::vector<std::uint16_t>& a_indices);
+	// A mesh's vertex buffer as it is, byte for byte (asked with RequestGeometry): false until it's in
+	bool GeometryRaw(std::uint64_t a_id, std::vector<std::uint8_t>& a_bytes);
+	// A texture of our own from RGBA pixels (mipmapped, sRGB content as the game's are); null if the graphics card isn't
+	// ready yet
+	ID3D11ShaderResourceView* MakeTexture(int a_w, int a_h, const std::vector<std::uint8_t>& a_rgba);
 
 	// Render thread (Present), before the interface draws.
 	void Draw(IDXGISwapChain* a_swapChain, ID3D11Device* a_device, ID3D11DeviceContext* a_ctx);

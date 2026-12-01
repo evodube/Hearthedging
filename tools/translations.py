@@ -17,7 +17,7 @@ def add(s):
     if s and (re.search(r"[A-Za-z]", s) or "{" in s) and s not in lines:
         lines.append(s)
 
-for f in sorted((root / "src" / "plugin").glob("*.cpp")):
+for f in sorted(list((root / "src" / "plugin").glob("*.cpp")) + list((root / "src" / "plugin").glob("*.inl"))):
     for m in marked.finditer(f.read_text(encoding="utf-8")):
         add(m.group(1))
 for t in ("Fine", "Superior", "Exquisite", "Flawless", "Epic", "Legendary", "a touch of blue on the edge"):

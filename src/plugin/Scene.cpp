@@ -45,7 +45,183 @@ namespace Scene
 			int drawn = 0;  // how many of its parts went to be drawn last frame
 			bool relaxed = false;  // drawn with its hidden parts, and parts with an effect shader (a plant that showed nothing)  // 0 working on it, 1 split, 2 couldn't be split, 3 split but the bowl has a hole
 			std::vector<std::tuple<int, ::ID3D11Buffer*, std::uint32_t>> partIb;  // shape index, its buffer, its index count
+
+			// skinned (a bow): each skinned shape read back, its bones, and the pose it's drawn in
+			struct Xf
+			{
+				float r[9]{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+				float t[3]{};
+				float s = 1.0f;
+			};
+			struct SkinShape
+			{
+				int                                               shapeIndex = -1;
+				std::uint64_t                                     gid = 0, desc = 0;
+				std::uint32_t                                     stride = 0, vertexCount = 0;
+				bool                                              full = true;
+				std::vector<std::uint8_t>                         raw;
+				std::vector<std::uint16_t>                        idx;
+				std::shared_ptr<const std::vector<std::uint16_t>> kept;
+				std::vector<std::array<int, 4>>                   bi;  // up to four bones each (the prop's bone index; -1 none)
+				std::vector<std::array<float, 4>>                 bw;
+				std::vector<float>                                P, N, T, B;  // bind, in the prop's own space
+			};
+			std::vector<SkinShape>        skins;
+			int                           skinState = 0;  // 0 not asked, 1 reading back, 2 ready, 3 none
+			int                           skinTries = 0;
+			std::vector<RE::NiAVObject*>  bones;
+			std::vector<int>              boneParent;
+			std::vector<Xf>               boneBind;   // in the prop's own space
+			std::vector<Xf>               boneLocal;  // local to the parent bone (or the prop's own space)
+			std::vector<Xf>               pose;       // as asked (empty: as loaded)
+			std::vector<int>              dropBones;
 		};
+
+		// ---- skinned meshes: read back, then bent on the CPU each frame (a bow's limbs)
+		using Xf = Prop::Xf;
+		Xf XfOf(const RE::NiTransform& a_t)
+		{
+			Xf x;
+			for (int i = 0; i < 3; ++i) {
+				for (int j = 0; j < 3; ++j) {
+					x.r[i * 3 + j] = a_t.rotate.entry[i][j];
+				}
+			}
+			x.t[0] = a_t.translate.x, x.t[1] = a_t.translate.y, x.t[2] = a_t.translate.z;
+			x.s = a_t.scale != 0.0f ? a_t.scale : 1.0f;
+			return x;
+		}
+		Xf Mul(const Xf& a, const Xf& b)  // a after b
+		{
+			Xf o;
+			for (int i = 0; i < 3; ++i) {
+				for (int j = 0; j < 3; ++j) {
+					o.r[i * 3 + j] = a.r[i * 3] * b.r[j] + a.r[i * 3 + 1] * b.r[3 + j] + a.r[i * 3 + 2] * b.r[6 + j];
+				}
+				o.t[i] = (a.r[i * 3] * b.t[0] + a.r[i * 3 + 1] * b.t[1] + a.r[i * 3 + 2] * b.t[2]) * a.s + a.t[i];
+			}
+			o.s = a.s * b.s;
+			return o;
+		}
+		Xf Inv(const Xf& a)
+		{
+			Xf o;
+			o.s = 1.0f / a.s;
+			for (int i = 0; i < 3; ++i) {
+				for (int j = 0; j < 3; ++j) {
+					o.r[i * 3 + j] = a.r[j * 3 + i];
+				}
+			}
+			for (int i = 0; i < 3; ++i) {
+				o.t[i] = -(o.r[i * 3] * a.t[0] + o.r[i * 3 + 1] * a.t[1] + o.r[i * 3 + 2] * a.t[2]) * o.s;
+			}
+			return o;
+		}
+		void Apply(const Xf& a, const float* v, float* out)  // a point
+		{
+			for (int i = 0; i < 3; ++i) {
+				out[i] = (a.r[i * 3] * v[0] + a.r[i * 3 + 1] * v[1] + a.r[i * 3 + 2] * v[2]) * a.s + a.t[i];
+			}
+		}
+		float HalfF(std::uint16_t h)
+		{
+			const std::uint32_t s = (h >> 15) & 1, e = (h >> 10) & 0x1F, m = h & 0x3FF;
+			float               v = e == 0 ? std::ldexp(static_cast<float>(m), -24) : e == 31 ? 65504.0f : std::ldexp(static_cast<float>(m | 0x400), static_cast<int>(e) - 25);
+			return s ? -v : v;
+		}
+		std::uint16_t ToHalf(float f)
+		{
+			std::uint32_t x;
+			std::memcpy(&x, &f, 4);
+			const std::uint32_t s = (x >> 16) & 0x8000;
+			int                 e = static_cast<int>((x >> 23) & 0xFF) - 127 + 15;
+			std::uint32_t       m = x & 0x7FFFFF;
+			if (e <= 0) {
+				return static_cast<std::uint16_t>(s);
+			}
+			if (e >= 31) {
+				return static_cast<std::uint16_t>(s | 0x7BFF);
+			}
+			return static_cast<std::uint16_t>(s | (e << 10) | ((m + 0x1000) >> 13 & 0x3FF));
+		}
+		// a bone's place in the prop's own space, by its locals up to the prop's root (not the world, which may be stale)
+		Xf ModelOf(RE::NiAVObject* a_o, RE::NiAVObject* a_root)
+		{
+			Xf x;
+			for (auto* o = a_o; o && o != a_root; o = o->parent) {
+				x = Mul(XfOf(o->local), x);
+			}
+			return x;
+		}
+
+		// The shape's vertices bent by the pose (or as loaded), in its own layout: positions, normals and tangents moved
+		std::shared_ptr<const std::vector<std::uint8_t>> SkinVerts(const Prop& a_p, const Prop::SkinShape& a_s)
+		{
+			auto out = std::make_shared<std::vector<std::uint8_t>>(a_s.raw);
+			const std::size_t nb = a_p.bones.size();
+			std::vector<Xf>   D(nb);
+			const bool        posed = a_p.pose.size() == nb;
+			for (std::size_t b = 0; b < nb; ++b) {
+				D[b] = posed ? Mul(a_p.pose[b], Inv(a_p.boneBind[b])) : Xf{};
+			}
+			const UINT po = static_cast<UINT>((a_s.desc >> 2) & 0x3C), no = static_cast<UINT>((a_s.desc >> 14) & 0x3C), to = static_cast<UINT>((a_s.desc >> 18) & 0x3C);
+			const auto flags = static_cast<std::uint16_t>(a_s.desc >> 44);
+			const bool hasN = (flags & 8) != 0, hasT = (flags & 16) != 0;
+			auto       enc = [](float v) { return static_cast<std::uint8_t>(std::clamp((v * 0.5f + 0.5f) * 255.0f + 0.5f, 0.0f, 255.0f)); };
+			for (std::uint32_t k = 0; k < a_s.vertexCount; ++k) {
+				float M[12]{}, wsum = 0.0f;
+				for (int j = 0; j < 4; ++j) {
+					const int b = a_s.bi[k][j];
+					const float w = a_s.bw[k][j];
+					if (b < 0 || w <= 0.0f || static_cast<std::size_t>(b) >= nb) {
+						continue;
+					}
+					const Xf& d = D[b];
+					for (int i = 0; i < 9; ++i) {
+						M[i] += d.r[i] * d.s * w;
+					}
+					for (int i = 0; i < 3; ++i) {
+						M[9 + i] += d.t[i] * w;
+					}
+					wsum += w;
+				}
+				if (wsum <= 0.0f) {
+					M[0] = M[4] = M[8] = 1.0f;
+				}
+				const float* P = &a_s.P[k * 3];
+				float        p[3], n[3], t[3], bt[3];
+				for (int i = 0; i < 3; ++i) {
+					p[i] = M[i * 3] * P[0] + M[i * 3 + 1] * P[1] + M[i * 3 + 2] * P[2] + M[9 + i];
+				}
+				auto rot = [&](const float* v, float* o) {
+					for (int i = 0; i < 3; ++i) {
+						o[i] = M[i * 3] * v[0] + M[i * 3 + 1] * v[1] + M[i * 3 + 2] * v[2];
+					}
+					const float l = std::sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]);
+					if (l > 1e-6f) {
+						o[0] /= l, o[1] /= l, o[2] /= l;
+					}
+				};
+				rot(&a_s.N[k * 3], n);
+				rot(&a_s.T[k * 3], t);
+				rot(&a_s.B[k * 3], bt);
+				auto* v = out->data() + static_cast<std::size_t>(k) * a_s.stride;
+				if (a_s.full) {
+					std::memcpy(v + po, p, 12);
+					std::memcpy(v + po + 12, &bt[0], 4);
+				} else {
+					const std::uint16_t h[4] = { ToHalf(p[0]), ToHalf(p[1]), ToHalf(p[2]), ToHalf(bt[0]) };
+					std::memcpy(v + po, h, 8);
+				}
+				if (hasN) {
+					v[no] = enc(n[0]), v[no + 1] = enc(n[1]), v[no + 2] = enc(n[2]), v[no + 3] = enc(bt[1]);
+				}
+				if (hasT) {
+					v[to] = enc(t[0]), v[to + 1] = enc(t[1]), v[to + 2] = enc(t[2]), v[to + 3] = enc(bt[2]);
+				}
+			}
+			return out;
+		}
 
 		bool LeftOut(const Prop& a_p, RE::BSGeometry* a_geo)
 		{
@@ -81,6 +257,8 @@ namespace Scene
 		RE::NiPointer<RE::NiNode>     g_root;
 		std::unordered_map<std::string, RE::NiPointer<RE::NiTexture>> g_texCache;
 		std::vector<Render3D::Sprite> g_sprites;
+		std::vector<Render3D::Item>   g_meshes;
+		float                         g_fireCol[3]{ 1.0f, 0.44f, 0.13f };
 		bool                          g_open = false, g_shown = false;
 		std::chrono::steady_clock::time_point g_shownAt{};
 
@@ -893,6 +1071,8 @@ namespace Scene
 		Overlay::SetOpen(false);
 		RemoveAll();
 		g_sprites.clear();
+		g_meshes.clear();
+		g_fireCol[0] = 1.0f, g_fireCol[1] = 0.44f, g_fireCol[2] = 0.13f;
 		Render3D::Clear();
 		if (auto* q = RE::UIMessageQueue::GetSingleton()) {
 			q->AddMessage(kMenuName, RE::UI_MESSAGE_TYPE::kHide, nullptr);
@@ -1370,6 +1550,346 @@ namespace Scene
 		return all && !a_pos.empty();
 	}
 
+	namespace
+	{
+		hb::Quat QuatOf(const float* m)
+		{
+			hb::Quat     q;
+			const double tr = m[0] + m[4] + m[8];
+			if (tr > 0) {
+				const double k = std::sqrt(tr + 1.0) * 2;
+				q = { 0.25 * k, (m[7] - m[5]) / k, (m[2] - m[6]) / k, (m[3] - m[1]) / k };
+			} else if (m[0] > m[4] && m[0] > m[8]) {
+				const double k = std::sqrt(1.0 + m[0] - m[4] - m[8]) * 2;
+				q = { (m[7] - m[5]) / k, 0.25 * k, (m[1] + m[3]) / k, (m[2] + m[6]) / k };
+			} else if (m[4] > m[8]) {
+				const double k = std::sqrt(1.0 + m[4] - m[0] - m[8]) * 2;
+				q = { (m[2] - m[6]) / k, (m[1] + m[3]) / k, 0.25 * k, (m[5] + m[7]) / k };
+			} else {
+				const double k = std::sqrt(1.0 + m[8] - m[0] - m[4]) * 2;
+				q = { (m[3] - m[1]) / k, (m[2] + m[6]) / k, (m[5] + m[7]) / k, 0.25 * k };
+			}
+			q.Normalize();
+			return q;
+		}
+
+		int Dominant(const Prop::SkinShape& a_s, std::size_t a_k)
+		{
+			int   best = -1;
+			float bw = 0.0f;
+			for (int j = 0; j < 4; ++j) {
+				if (a_s.bi[a_k][j] >= 0 && a_s.bw[a_k][j] > bw) {
+					bw = a_s.bw[a_k][j];
+					best = a_s.bi[a_k][j];
+				}
+			}
+			return best;
+		}
+
+		void KeepTris(Prop& a_p)
+		{
+			for (auto& ss : a_p.skins) {
+				auto kept = std::make_shared<std::vector<std::uint16_t>>();
+				for (std::size_t t = 0; t + 2 < ss.idx.size(); t += 3) {
+					bool drop = false;
+					for (int c = 0; c < 3; ++c) {
+						const std::size_t v = ss.idx[t + c];
+						const int         d = v < ss.vertexCount ? Dominant(ss, v) : -1;
+						drop |= std::find(a_p.dropBones.begin(), a_p.dropBones.end(), d) != a_p.dropBones.end();
+					}
+					if (!drop) {
+						kept->insert(kept->end(), ss.idx.begin() + t, ss.idx.begin() + t + 3);
+					}
+				}
+				ss.kept = kept;
+			}
+		}
+
+		// Its bones (their bind places) and each shape's weights and bind vertices, once its vertices are back
+		bool BuildSkin(Prop& a_p)
+		{
+			auto* root = a_p.node.get();
+			const std::size_t nb = a_p.bones.size();
+			a_p.boneParent.assign(nb, -1);
+			a_p.boneBind.resize(nb);
+			a_p.boneLocal.resize(nb);
+			for (std::size_t b = 0; b < nb; ++b) {
+				for (auto* o = a_p.bones[b]->parent; o && o != root; o = o->parent) {
+					const auto it = std::find(a_p.bones.begin(), a_p.bones.end(), o);
+					if (it != a_p.bones.end()) {
+						a_p.boneParent[b] = static_cast<int>(it - a_p.bones.begin());
+						break;
+					}
+				}
+				a_p.boneBind[b] = ModelOf(a_p.bones[b], root);
+			}
+			for (std::size_t b = 0; b < nb; ++b) {
+				const int pr = a_p.boneParent[b];
+				a_p.boneLocal[b] = pr >= 0 ? Mul(Inv(a_p.boneBind[pr]), a_p.boneBind[b]) : a_p.boneBind[b];
+			}
+			int shapeIndex = -1;
+			int fromData = 0, fromVerts = 0;
+			RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geo) {
+				++shapeIndex;
+				Prop::SkinShape* ss = nullptr;
+				for (auto& x : a_p.skins) {
+					if (x.shapeIndex == shapeIndex) {
+						ss = &x;
+					}
+				}
+				auto* si = a_geo ? a_geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
+				auto* sd = si ? si->skinData.get() : nullptr;
+				if (!ss || !sd || !si->bones) {
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				const std::uint32_t n = (std::min)(ss->vertexCount, static_cast<std::uint32_t>(ss->raw.size() / (std::max)(1u, ss->stride)));
+				ss->vertexCount = n;
+				const std::uint32_t nbn = sd->GetBoneCount();
+				std::vector<int>    gidx(nbn, -1);
+				std::vector<Xf>     bindSkin(nbn);
+				for (std::uint32_t i = 0; i < nbn; ++i) {
+					const auto it = std::find(a_p.bones.begin(), a_p.bones.end(), si->bones[i]);
+					gidx[i] = it != a_p.bones.end() ? static_cast<int>(it - a_p.bones.begin()) : -1;
+					bindSkin[i] = gidx[i] >= 0 ? Mul(a_p.boneBind[gidx[i]], XfOf(sd->GetBoneDataSkinToBone(i))) : Xf{};
+				}
+				// the weights: the skin's own lists, or (where those were left out) each vertex's in its data
+				std::vector<std::vector<std::pair<int, float>>> W(n);
+				for (std::uint32_t i = 0; i < nbn; ++i) {
+					const auto* vd = sd->GetBoneDataBoneVertData(i);
+					const auto  cnt = sd->GetBoneDataVerts(i);
+					for (std::uint32_t k = 0; vd && k < cnt; ++k) {
+						if (vd[k].vert < n && vd[k].weight > 0.0f) {
+							W[vd[k].vert].push_back({ static_cast<int>(i), vd[k].weight });
+						}
+					}
+				}
+				bool any = false;
+				for (const auto& w : W) {
+					any |= !w.empty();
+				}
+				const auto flags = static_cast<std::uint16_t>(ss->desc >> 44);
+				if (any) {
+					++fromData;
+				} else if (flags & (1 << 6)) {
+					++fromVerts;
+					const UINT  so = static_cast<UINT>((ss->desc >> 26) & 0x3C);
+					auto*       part = si->skinPartition.get();
+					const auto* p0 = part && part->numPartitions == 1 ? &part->partitions[0] : nullptr;
+					for (std::uint32_t k = 0; k < n; ++k) {
+						const auto*   v = ss->raw.data() + static_cast<std::size_t>(k) * ss->stride + so;
+						std::uint16_t hw[4];
+						std::memcpy(hw, v, 8);
+						for (int j = 0; j < 4; ++j) {
+							int bix = v[8 + j];
+							if (p0 && p0->bones && bix < p0->numBones) {
+								bix = p0->bones[bix];
+							}
+							const float w = HalfF(hw[j]);
+							if (w > 0.0f && bix < static_cast<int>(nbn)) {
+								W[k].push_back({ bix, w });
+							}
+						}
+					}
+				}
+				ss->bi.assign(n, { -1, -1, -1, -1 });
+				ss->bw.assign(n, { 0, 0, 0, 0 });
+				ss->P.assign(n * 3, 0.0f);
+				ss->N.assign(n * 3, 0.0f);
+				ss->T.assign(n * 3, 0.0f);
+				ss->B.assign(n * 3, 0.0f);
+				const UINT po = static_cast<UINT>((ss->desc >> 2) & 0x3C), no = static_cast<UINT>((ss->desc >> 14) & 0x3C), to = static_cast<UINT>((ss->desc >> 18) & 0x3C);
+				const bool hasN = (flags & 8) != 0, hasT = (flags & 16) != 0;
+				auto       dec = [](std::uint8_t b) { return b / 255.0f * 2.0f - 1.0f; };
+				for (std::uint32_t k = 0; k < n; ++k) {
+					auto& w = W[k];
+					std::sort(w.begin(), w.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+					if (w.size() > 4) {
+						w.resize(4);
+					}
+					float tot = 0.0f;
+					for (const auto& e : w) {
+						tot += e.second;
+					}
+					const auto* v = ss->raw.data() + static_cast<std::size_t>(k) * ss->stride;
+					float       pos[3], nrm[3]{ 0, 0, 1 }, tan[3]{ 1, 0, 0 }, bit[3]{ 0, 1, 0 };
+					if (ss->full) {
+						std::memcpy(pos, v + po, 12);
+						std::memcpy(&bit[0], v + po + 12, 4);
+					} else {
+						std::uint16_t h[4];
+						std::memcpy(h, v + po, 8);
+						pos[0] = HalfF(h[0]), pos[1] = HalfF(h[1]), pos[2] = HalfF(h[2]), bit[0] = HalfF(h[3]);
+					}
+					if (hasN) {
+						nrm[0] = dec(v[no]), nrm[1] = dec(v[no + 1]), nrm[2] = dec(v[no + 2]), bit[1] = dec(v[no + 3]);
+					}
+					if (hasT) {
+						tan[0] = dec(v[to]), tan[1] = dec(v[to + 1]), tan[2] = dec(v[to + 2]), bit[2] = dec(v[to + 3]);
+					}
+					float P[3]{}, M[9]{};
+					for (std::size_t j = 0; j < w.size(); ++j) {
+						const float f = tot > 0 ? w[j].second / tot : 0.0f;
+						const Xf&   m = bindSkin[w[j].first];
+						float       q[3];
+						Apply(m, pos, q);
+						for (int i = 0; i < 3; ++i) {
+							P[i] += q[i] * f;
+						}
+						for (int i = 0; i < 9; ++i) {
+							M[i] += m.r[i] * f;
+						}
+						ss->bi[k][j] = gidx[w[j].first];
+						ss->bw[k][j] = f;
+					}
+					if (w.empty()) {
+						std::memcpy(P, pos, sizeof(P));
+						M[0] = M[4] = M[8] = 1.0f;
+					}
+					std::memcpy(&ss->P[k * 3], P, sizeof(P));
+					for (auto [src, dst] : { std::pair{ nrm, &ss->N[k * 3] }, std::pair{ tan, &ss->T[k * 3] }, std::pair{ bit, &ss->B[k * 3] } }) {
+						float o[3];
+						for (int i = 0; i < 3; ++i) {
+							o[i] = M[i * 3] * src[0] + M[i * 3 + 1] * src[1] + M[i * 3 + 2] * src[2];
+						}
+						const float l = std::sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]);
+						for (int i = 0; i < 3; ++i) {
+							dst[i] = l > 1e-6f ? o[i] / l : 0.0f;
+						}
+					}
+				}
+				return RE::BSVisit::BSVisitControl::kContinue;
+			});
+			a_p.skins.erase(std::remove_if(a_p.skins.begin(), a_p.skins.end(), [](const auto& x) { return x.P.empty(); }), a_p.skins.end());
+			KeepTris(a_p);
+			spdlog::info("{}: skinned, {} bones, {} shape(s) (weights from the skin {}, from its vertices {})", a_p.model, nb, a_p.skins.size(), fromData, fromVerts);
+			return !a_p.skins.empty();
+		}
+	}
+
+	bool Skin(Id a_id, SkinInfo& a_out)
+	{
+		if (!Valid(a_id) || !g_props[a_id].node) {
+			return false;
+		}
+		auto& p = g_props[a_id];
+		if (p.skinState == 3) {
+			return false;
+		}
+		if (p.skinState == 0) {
+			p.skins.clear();
+			p.bones.clear();
+			int shapeIndex = -1;
+			RE::BSVisit::TraverseScenegraphGeometries(p.node.get(), [&](RE::BSGeometry* a_geo) {
+				++shapeIndex;
+				auto* si = a_geo ? a_geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
+				Buffers bufs;
+				if (!si || !si->skinData || !si->bones || !BuffersOf(a_geo, bufs) || LeftOut(p, a_geo)) {
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				Prop::SkinShape ss;
+				ss.shapeIndex = shapeIndex;
+				ss.desc = bufs.desc;
+				ss.stride = static_cast<std::uint32_t>(bufs.desc & 0xF) * 4;
+				ss.vertexCount = bufs.vertexCount;
+				const auto fl = static_cast<std::uint16_t>(bufs.desc >> 44);
+				{
+					// full precision positions take 16 bytes (as the renderer decides it)
+					UINT next = ss.stride;
+					for (int attr : { 1, 3, 4, 5 }) {
+						if (fl & (1 << attr)) {
+							next = (std::min)(next, static_cast<UINT>((bufs.desc >> (4 * attr + 2)) & 0x3C));
+						}
+					}
+					ss.full = (fl & 0x400) != 0 || next >= 16;
+				}
+				ss.gid = (reinterpret_cast<std::uint64_t>(bufs.vb) ^ (static_cast<std::uint64_t>(bufs.vertexCount) << 48) ^ (bufs.desc * 0x9E3779B97F4A7C15ull)) + 0x5157;
+				Render3D::RequestGeometry(ss.gid, bufs.vb, bufs.ib, bufs.desc, bufs.vertexCount, bufs.indexCount);
+				p.skins.push_back(std::move(ss));
+				for (std::uint32_t i = 0; i < si->skinData->GetBoneCount(); ++i) {
+					auto* b = si->bones[i];
+					if (b && std::find(p.bones.begin(), p.bones.end(), b) == p.bones.end()) {
+						p.bones.push_back(b);
+					}
+				}
+				return RE::BSVisit::BSVisitControl::kContinue;
+			});
+			if (p.skins.empty() || p.bones.empty()) {
+				spdlog::info("{}: not skinned (nothing to bend)", p.model);
+				p.skinState = 3;
+				return false;
+			}
+			p.skinState = 1;
+			p.skinTries = 0;
+		}
+		if (p.skinState == 1) {
+			for (auto& ss : p.skins) {
+				if (!ss.raw.empty()) {
+					continue;
+				}
+				std::vector<float> pos;
+				if (!Render3D::GeometryResult(ss.gid, pos, ss.idx) || !Render3D::GeometryRaw(ss.gid, ss.raw)) {
+					if (++p.skinTries > 900) {
+						spdlog::warn("{}: its skinned mesh never came back from the graphics card", p.model);
+						p.skinState = 3;
+					}
+					return false;
+				}
+			}
+			p.skinState = BuildSkin(p) ? 2 : 3;
+			if (p.skinState != 2) {
+				return false;
+			}
+		}
+		a_out = {};
+		for (std::size_t b = 0; b < p.bones.size(); ++b) {
+			a_out.names.emplace_back(p.bones[b]->name.c_str() ? p.bones[b]->name.c_str() : "");
+			a_out.parent.push_back(p.boneParent[b]);
+			const auto& l = p.boneLocal[b];
+			a_out.t.push_back({ l.t[0], l.t[1], l.t[2] });
+			a_out.q.push_back(QuatOf(l.r));
+		}
+		for (const auto& ss : p.skins) {
+			for (std::uint32_t k = 0; k < ss.vertexCount; ++k) {
+				a_out.verts.push_back({ ss.P[k * 3], ss.P[k * 3 + 1], ss.P[k * 3 + 2] });
+				a_out.dom.push_back(Dominant(ss, k));
+			}
+		}
+		return true;
+	}
+
+	void SetSkinPose(Id a_id, const std::vector<hb::Vec3>& a_t, const std::vector<hb::Quat>& a_q)
+	{
+		if (!Valid(a_id)) {
+			return;
+		}
+		auto& p = g_props[a_id];
+		if (a_t.size() != p.bones.size() || a_q.size() != p.bones.size()) {
+			p.pose.clear();
+			return;
+		}
+		p.pose.resize(a_t.size());
+		for (std::size_t b = 0; b < a_t.size(); ++b) {
+			const auto& q = a_q[b];
+			const double w = q.w, x = q.x, y = q.y, z = q.z;
+			float*       m = p.pose[b].r;
+			m[0] = static_cast<float>(1 - 2 * (y * y + z * z)), m[1] = static_cast<float>(2 * (x * y - w * z)), m[2] = static_cast<float>(2 * (x * z + w * y));
+			m[3] = static_cast<float>(2 * (x * y + w * z)), m[4] = static_cast<float>(1 - 2 * (x * x + z * z)), m[5] = static_cast<float>(2 * (y * z - w * x));
+			m[6] = static_cast<float>(2 * (x * z - w * y)), m[7] = static_cast<float>(2 * (y * z + w * x)), m[8] = static_cast<float>(1 - 2 * (x * x + y * y));
+			p.pose[b].t[0] = static_cast<float>(a_t[b].x), p.pose[b].t[1] = static_cast<float>(a_t[b].y), p.pose[b].t[2] = static_cast<float>(a_t[b].z);
+			p.pose[b].s = p.boneBind.size() > b ? p.boneBind[b].s : 1.0f;
+		}
+	}
+
+	void DropBoneTris(Id a_id, const std::vector<int>& a_bones)
+	{
+		if (!Valid(a_id)) {
+			return;
+		}
+		auto& p = g_props[a_id];
+		p.dropBones = a_bones;
+		KeepTris(p);
+	}
+
 	void SetCamera(const hb::Vec3& a_target, float a_dist, bool a_snap)
 	{
 		g_free = false;
@@ -1394,6 +1914,8 @@ namespace Scene
 	}
 
 	void SetSprites(std::vector<Render3D::Sprite>&& a_sprites) { g_sprites = std::move(a_sprites); }
+	void SetMeshes(std::vector<Render3D::Item>&& a_items) { g_meshes = std::move(a_items); }
+	void SetFireColor(float a_r, float a_g, float a_b) { g_fireCol[0] = a_r, g_fireCol[1] = a_g, g_fireCol[2] = a_b; }
 
 	bool Project(const hb::Vec3& a_p, float& a_sx, float& a_sy)
 	{
@@ -1472,9 +1994,9 @@ namespace Scene
 		// the fire's glow: reaching further and brighter as it grows (onto the pot, the board, the dough)
 		f.fire[3] = 40.0f + 40.0f * std::clamp(g_fireHeat, 0.0f, 1.3f);
 		const float fh = std::clamp(g_fireHeat, 0.0f, 1.4f);
-		f.fireColor[0] = 1.0f * fh * 2.2f;
-		f.fireColor[1] = 0.44f * fh * 2.2f;
-		f.fireColor[2] = 0.13f * fh * 2.2f;
+		f.fireColor[0] = g_fireCol[0] * fh * 2.2f;
+		f.fireColor[1] = g_fireCol[1] * fh * 2.2f;
+		f.fireColor[2] = g_fireCol[2] * fh * 2.2f;
 		f.fireHeat = fh;
 		f.haze[0] = static_cast<float>(g_hazePos.x);
 		f.haze[1] = static_cast<float>(g_hazePos.y);
@@ -1537,6 +2059,22 @@ namespace Scene
 				}
 				it.vertexCount = bufs.vertexCount;
 				it.name = a_geo->name.c_str();
+				const Prop::SkinShape* sk = nullptr;
+				if (p.skinState == 2) {
+					for (const auto& ss : p.skins) {
+						if (ss.shapeIndex == shapeIndex) {
+							sk = &ss;
+						}
+					}
+				}
+				if (sk) {
+					// bent by its bones (our own vertices, in the prop's own space)
+					it.dynVerts = SkinVerts(p, *sk);
+					it.dynIdx = sk->kept;
+					it.dynKey = (static_cast<std::uint64_t>(&p - g_props.data()) << 16) + static_cast<std::uint64_t>(shapeIndex) + 0x5EED0000ull;
+					it.desc = sk->desc;
+					it.indexCount = static_cast<std::uint32_t>(sk->kept ? sk->kept->size() : 0);
+				}
 				// The geometry's place, with the prop's stretches: along its own axes (inside its rotation) and along the
 				// lab's (outside it). One matrix, not a pure rotation: world = W R S (rel) * s + t.
 				{
@@ -1567,6 +2105,14 @@ namespace Scene
 					it.pos[1] = pw.translate.y + t[1];
 					it.pos[2] = pw.translate.z + t[2];
 					it.scale = 1.0f;
+					if (sk) {
+						for (int r = 0; r < 3; ++r) {
+							for (int c = 0; c < 3; ++c) {
+								it.rot[r * 3 + c] = pw.rotate.entry[r][c] * ps;
+							}
+						}
+						it.pos[0] = pw.translate.x, it.pos[1] = pw.translate.y, it.pos[2] = pw.translate.z;
+					}
 				}
 				auto* set = mat ? mat->textureSet.get() : nullptr;
 				it.diffuse = mat ? SrvOf(mat->diffuseTexture.get()) : SrvOf(efm->sourceTexture.get());
@@ -1665,6 +2211,9 @@ namespace Scene
 				++p.drawn;
 				return RE::BSVisit::BSVisitControl::kContinue;
 			});
+		}
+		for (const auto& m : g_meshes) {
+			f.items.push_back(m);
 		}
 		Render3D::Submit(std::move(f));
 	}

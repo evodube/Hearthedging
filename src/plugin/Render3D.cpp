@@ -204,6 +204,8 @@ float3 Tempered(float3 albedo, float h)
 
 float3 Cooked(float3 albedo, float c)
 {
+	// a bowstring's wax (mode 4): bare cord pale, waxed darker and warmer, along it as the temper is (the preview's tint)
+	if (cookAxis.w > 3.5) return albedo * (float3(235, 225, 205) - saturate(c) * float3(45, 62, 95)) / 255.0;
 	if (cookAxis.w > 2.5) return Tempered(albedo, c);
 	if (c <= 0.02) return albedo;
 	const float3 golden = float3(0.42, 0.21, 0.07), dark = float3(0.12, 0.055, 0.02), black = float3(0.018, 0.014, 0.012);
@@ -969,6 +971,7 @@ float4 PSComposite(FSOut i) : SV_Target
 		};
 		struct Geometry
 		{
+			std::vector<std::uint8_t>  raw;
 			std::vector<float>         pos;
 			std::vector<std::uint16_t> idx;
 		};
@@ -1429,6 +1432,7 @@ float4 PSComposite(FSOut i) : SV_Target
 				const std::size_t ni = (std::min)(static_cast<std::size_t>(a_job.indexCount), ib.size() / 2);
 				g.idx.resize(ni);
 				std::memcpy(g.idx.data(), ib.data(), ni * 2);
+				g.raw.assign(vb.begin(), vb.begin() + (std::min)(vb.size(), static_cast<std::size_t>(n) * stride));
 			}
 			a_job.vb->Release();
 			a_job.ib->Release();
@@ -1715,6 +1719,73 @@ float4 PSComposite(FSOut i) : SV_Target
 		return true;
 	}
 
+	bool GeometryRaw(std::uint64_t a_id, std::vector<std::uint8_t>& a_bytes)
+	{
+		std::lock_guard lk(g_measureMtx);
+		const auto      it = g_geoms.find(a_id);
+		if (it == g_geoms.end() || it->second.raw.empty()) {
+			return false;
+		}
+		a_bytes = it->second.raw;
+		return true;
+	}
+
+	ID3D11ShaderResourceView* MakeTexture(int a_w, int a_h, const std::vector<std::uint8_t>& a_rgba)
+	{
+		if (!g_dev || a_w <= 0 || a_h <= 0 || a_rgba.size() < static_cast<std::size_t>(a_w) * a_h * 4) {
+			return nullptr;
+		}
+		// its mips, each a box filter of the last (in linear light)
+		std::vector<std::vector<std::uint8_t>> levels{ std::vector<std::uint8_t>(a_rgba.begin(), a_rgba.begin() + static_cast<std::size_t>(a_w) * a_h * 4) };
+		std::vector<std::pair<int, int>>       sizes{ { a_w, a_h } };
+		while (sizes.back().first > 1 || sizes.back().second > 1) {
+			const auto [w, h] = sizes.back();
+			const int  nw = (std::max)(1, w / 2), nh = (std::max)(1, h / 2);
+			const auto& src = levels.back();
+			std::vector<std::uint8_t> dst(static_cast<std::size_t>(nw) * nh * 4);
+			for (int y = 0; y < nh; ++y) {
+				for (int x = 0; x < nw; ++x) {
+					for (int c = 0; c < 4; ++c) {
+						float acc = 0.0f;
+						for (int dy = 0; dy < 2; ++dy) {
+							for (int dx = 0; dx < 2; ++dx) {
+								const int sx = (std::min)(w - 1, x * 2 + dx), sy = (std::min)(h - 1, y * 2 + dy);
+								const float v = src[(static_cast<std::size_t>(sy) * w + sx) * 4 + c] / 255.0f;
+								acc += c < 3 ? std::pow(v, 2.2f) : v;
+							}
+						}
+						acc *= 0.25f;
+						dst[(static_cast<std::size_t>(y) * nw + x) * 4 + c] = static_cast<std::uint8_t>(std::clamp(c < 3 ? std::pow(acc, 1.0f / 2.2f) : acc, 0.0f, 1.0f) * 255.0f + 0.5f);
+					}
+				}
+			}
+			levels.push_back(std::move(dst));
+			sizes.push_back({ nw, nh });
+		}
+		D3D11_TEXTURE2D_DESC td{};
+		td.Width = static_cast<UINT>(a_w);
+		td.Height = static_cast<UINT>(a_h);
+		td.MipLevels = static_cast<UINT>(levels.size());
+		td.ArraySize = 1;
+		td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_IMMUTABLE;
+		td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		std::vector<D3D11_SUBRESOURCE_DATA> init(levels.size());
+		for (std::size_t i = 0; i < levels.size(); ++i) {
+			init[i].pSysMem = levels[i].data();
+			init[i].SysMemPitch = static_cast<UINT>(sizes[i].first * 4);
+		}
+		ID3D11Texture2D* tex = nullptr;
+		if (FAILED(g_dev->CreateTexture2D(&td, init.data(), &tex)) || !tex) {
+			return nullptr;
+		}
+		ID3D11ShaderResourceView* srv = nullptr;
+		g_dev->CreateShaderResourceView(tex, nullptr, &srv);
+		tex->Release();
+		return srv;
+	}
+
 	ID3D11Buffer* MakeIndexBuffer(const std::vector<std::uint16_t>& a_indices)
 	{
 		if (!g_dev || a_indices.empty()) {
@@ -1747,6 +1818,60 @@ float4 PSComposite(FSOut i) : SV_Target
 	namespace
 	{
 		ID3D11Texture2D* g_target = nullptr;  // the interface layer, when drawing into it (not held)
+
+		// the buffers of our own (the bent bow, the string, the tools): kept by key, grown as needed, filled each frame
+		struct DynBuf
+		{
+			ID3D11Buffer* vb = nullptr;
+			ID3D11Buffer* ib = nullptr;
+			UINT          vcap = 0, icap = 0;
+		};
+		std::unordered_map<std::uint64_t, DynBuf> g_dyn;
+
+		bool Fill(ID3D11Device* a_dev, ID3D11DeviceContext* c, ID3D11Buffer*& a_buf, UINT& a_cap, const void* a_data, UINT a_bytes, UINT a_bind)
+		{
+			if (a_bytes == 0) {
+				return false;
+			}
+			if (!a_buf || a_cap < a_bytes) {
+				if (a_buf) {
+					a_buf->Release();
+					a_buf = nullptr;
+				}
+				D3D11_BUFFER_DESC bd{};
+				bd.ByteWidth = (a_bytes + 4095) & ~4095u;
+				bd.Usage = D3D11_USAGE_DYNAMIC;
+				bd.BindFlags = a_bind;
+				bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+				if (FAILED(a_dev->CreateBuffer(&bd, nullptr, &a_buf)) || !a_buf) {
+					a_cap = 0;
+					return false;
+				}
+				a_cap = bd.ByteWidth;
+			}
+			D3D11_MAPPED_SUBRESOURCE m{};
+			if (FAILED(c->Map(a_buf, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+				return false;
+			}
+			std::memcpy(m.pData, a_data, a_bytes);
+			c->Unmap(a_buf, 0);
+			return true;
+		}
+
+		void UploadOwn(ID3D11Device* a_dev, ID3D11DeviceContext* c, Item& a_it)
+		{
+			if (!a_it.dynVerts || a_it.dynVerts->empty()) {
+				return;
+			}
+			auto& d = g_dyn[a_it.dynKey];
+			a_it.vb = Fill(a_dev, c, d.vb, d.vcap, a_it.dynVerts->data(), static_cast<UINT>(a_it.dynVerts->size()), D3D11_BIND_VERTEX_BUFFER) ? d.vb : nullptr;
+			if (a_it.dynIdx && !a_it.dynIdx->empty()) {
+				a_it.ib = Fill(a_dev, c, d.ib, d.icap, a_it.dynIdx->data(), static_cast<UINT>(a_it.dynIdx->size() * 2), D3D11_BIND_INDEX_BUFFER) ? d.ib : nullptr;
+				a_it.indexCount = static_cast<std::uint32_t>(a_it.dynIdx->size());
+			}
+			a_it.dynVerts.reset();  // (sent: the next frame brings its own)
+			a_it.dynIdx.reset();
+		}
 	}
 
 	void SetTarget(ID3D11Texture2D* a_target) { g_target = a_target; }
@@ -1793,6 +1918,9 @@ float4 PSComposite(FSOut i) : SV_Target
 		}
 		if (!g_frame.show) {
 			return;
+		}
+		for (auto& it : g_frame.items) {
+			UploadOwn(a_dev, c, it);
 		}
 		ID3D11Texture2D* back = nullptr;
 		const bool       layer = g_target != nullptr;

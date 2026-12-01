@@ -59,6 +59,7 @@ namespace Menu
 				}
 			}
 			Changed(UI::Checkbox(L("Show what to do next").c_str(), &v.hints));
+			Changed(UI::Checkbox(L("Controller rumble").c_str(), &v.rumble));
 			{
 				const char* styles[] = { "Xbox", "PlayStation" };
 				if (UI::BeginCombo(L("Controller buttons").c_str(), styles[v.padStyle == 1 ? 1 : 0])) {

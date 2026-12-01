@@ -39,6 +39,7 @@ namespace Config
 		bool  hints = true;
 		bool  tips = true;
 		int   padStyle = 0;  // the controller's button names: 0 Xbox, 1 PlayStation
+		bool  rumble = true; // the controller shakes with the work (a string popping off, the limb loading)
 
 		// diagnostics
 		bool debugOverlay = false;  // draws the edges and faces found

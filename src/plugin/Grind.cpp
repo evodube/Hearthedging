@@ -12,6 +12,8 @@
 #include "SteamOverlay.h"
 #include "Ui.h"
 
+#include <sstream>
+
 #include "../sim/Detect.h"
 #include "../sim/Wheel.h"
 
@@ -152,6 +154,24 @@ namespace Grind
 			he::Kind           kind = he::Kind::Other;
 		};
 		Job g_job;
+		bool IsBow() { return g_job.kind == he::Kind::Bow || g_job.kind == he::Kind::Crossbow; }
+
+		// restringing a bow or a crossbow (Bow.inl, at the end)
+		namespace bow
+		{
+			void Reset();
+			bool Prepare(bool& a_fail);
+			void Step(double a_dt);
+			void Look(double a_dt);
+			void Input();
+			bool Key(int a_k);
+			void Hud(float W, float H);
+			void KeyLines(std::vector<std::vector<std::pair<std::string, bool>>>& a_lines);
+			void Result(float W, float H);
+			void Finish();
+			bool Running();
+			void Again();
+		}
 
 		// the grindstone's watch
 		std::atomic<bool> g_atWheel{ false }, g_inCrafting{ false };
@@ -414,7 +434,7 @@ namespace Grind
 			found.name = found.weap->GetName() ? found.weap->GetName() : "";
 			found.model = found.weap->GetModel() ? found.weap->GetModel() : "";
 			spdlog::info("The grindstone improved {} ({}) from {:.2f} to {:.2f} ({})", found.name, he::KindName(found.kind), found.h0, found.h1, TierName(TierOf(found.h1)));
-			if (found.kind == he::Kind::Other || found.kind == he::Kind::Bow || found.kind == he::Kind::Crossbow || found.model.empty()) {
+			if (found.kind == he::Kind::Other || found.model.empty()) {
 				spdlog::info("  not something sharpened at the stone here: the game's own is kept");
 				return;
 			}
@@ -732,11 +752,29 @@ namespace Grind
 			const auto& v = kViews[g_view];
 			Scene::SetEye(v.eye, v.look, 38.0f, true);
 			Audio::Ready();
+			GameSound::Preload();
+			if (IsBow()) {
+				bow::Reset();
+			}
 		}
 
 		// Once the weapon's mesh is in: what to work on it (no edge or face found: the game's own is kept)
 		void Prepare()
 		{
+			if (IsBow()) {
+				bool fail = false;
+				if (bow::Prepare(fail)) {
+					g_phase = Config::Get().ask ? Phase::Ask : Phase::Working;
+					g_phaseAt = g_clock;
+					if (g_phase == Phase::Working) {
+						GameSound::Play(GameSound::kOpen, 0.8f * kPV);
+					}
+				} else if (fail) {
+					RE::SendHUDMessage::ShowHUDMessage("Hearthedging couldn't restring this one: the game's own improvement is kept.");
+					CloseWork();
+				}
+				return;
+			}
 			std::vector<double> pos;
 			std::vector<int>    tri;
 			if (!Scene::Geometry(P.weapon, pos, tri)) {
@@ -1201,7 +1239,7 @@ namespace Grind
 						g_phase = Phase::Working;
 						g_phaseAt = g_clock;
 						GameSound::Play(GameSound::kOpen, 0.8f * kPV);
-						spdlog::info("Sharpening {} by hand", g_job.name);
+						spdlog::info(IsBow() ? "Restringing {} by hand" : "Sharpening {} by hand", g_job.name);
 					}
 					break;
 				case Act::Quick:
@@ -1229,7 +1267,9 @@ namespace Grind
 						CloseWork();
 						return;
 					}
-					if (g_phase == Phase::Working && g_work && g_work->Sharpness() > 0.0) {
+					if (g_phase == Phase::Working && IsBow()) {
+						bow::Finish();  // (finished early: it's judged as it stands)
+					} else if (g_phase == Phase::Working && g_work && g_work->Sharpness() > 0.0) {
 						Finish();  // (finished early: it's judged as it stands)
 					}
 					break;
@@ -1248,6 +1288,9 @@ namespace Grind
 					if (g_phase == Phase::Result) {
 						g_phase = Phase::Working;
 						g_phaseAt = g_clock;
+						if (IsBow()) {
+							bow::Again();
+						}
 					}
 					break;
 				}
@@ -1279,6 +1322,9 @@ namespace Grind
 			}
 			g_inspectHold = Overlay::KeyHeld(0x10);  // Q: look at the edge
 			for (const int k : Overlay::TakeKeys()) {
+				if (IsBow() && bow::Key(k)) {
+					continue;
+				}
 				switch (k) {
 				case 0x21:  // F
 					Post(Act::Turn);
@@ -1590,7 +1636,9 @@ namespace Grind
 			// a line: words and keys mixed ("Spin the stone [Space] hold")
 			std::vector<std::vector<std::pair<std::string, bool>>> lines;
 			auto L = [&](std::initializer_list<std::pair<std::string, bool>> a_l) { lines.emplace_back(a_l); };
-			if (g_phase == Phase::Working) {
+			if (g_phase == Phase::Working && IsBow()) {
+				bow::KeyLines(lines);
+			} else if (g_phase == Phase::Working) {
 				if (pad) {
 					L({ { Tr("Spin the stone"), false }, { Pad().a, true }, { Tr("hold"), false } });
 					L({ { Tr(g_bt ? "Slide and rock the head" : "Slide and angle the blade"), false }, { Tr("Left stick"), true } });
@@ -1726,9 +1774,10 @@ namespace Grind
 			Ornament(dl, W * 0.5f, y, (std::min)(S(520), W * 0.8f));
 			y += S(20);
 			RichC(dl, F.g15, W * 0.5f, y, IM_COL32(235, 229, 214, 217), kInkC,
-				Tr(g_bt ? "<b>Dress it by hand:</b> every face flat and true earns a tier above. Blueing the steel costs one." : "<b>Sharpen it by hand:</b> every edge at 100% earns a tier above. Blueing the steel costs one."), false);
+				IsBow() ? Tr("<b>Restring it by hand:</b> a perfect restring earns a tier above. Overstressing the limb costs one.")
+				: Tr(g_bt ? "<b>Dress it by hand:</b> every face flat and true earns a tier above. Blueing the steel costs one." : "<b>Sharpen it by hand:</b> every edge at 100% earns a tier above. Blueing the steel costs one."), false);
 			y += S(36);
-			switch (Buttons("ask", { { Tr(g_bt ? "Dress by Hand" : "Sharpen by Hand"), true }, { Tr("Quick (the game's own)"), false } }, W * 0.5f, y)) {
+			switch (Buttons("ask", { { IsBow() ? Tr("Restring by Hand") : Tr(g_bt ? "Dress by Hand" : "Sharpen by Hand"), true }, { Tr("Quick (the game's own)"), false } }, W * 0.5f, y)) {
 			case 0: Post(Act::ByHand); break;
 			case 1: Post(Act::Quick); break;
 			default: break;
@@ -1753,20 +1802,27 @@ namespace Grind
 			ImGui::End();
 		}
 
-		// ---- #res: the result, as the preview's card
-		void DrawResult(float W, float H)
+		// ---- #res: the result, as the preview's card (a blade's, a head's or a bow's)
+		struct Card
 		{
-			auto*       bg = ImGui::GetBackgroundDrawList();
+			int                                       tierI = -1;  // the tier it ends at (-1 none)
+			bool                                      past = false;  // beyond Legendary
+			int                                       allowed = 0;  // what Smithing allows
+			std::string                               rule, verdict, again;
+			std::vector<std::pair<const char*, double>> rows;
+			bool                                      full = false;
+		};
+		void DrawCard(const Card& c, float W, float H)
+		{
+			auto*        bg = ImGui::GetBackgroundDrawList();
 			const double t = g_clock - g_phaseAt;
-			const float a = static_cast<float>(Clamp(t / 0.6, 0.0, 1.0)), rise = S(18) * (1.0f - a);
+			const float  a = static_cast<float>(Clamp(t / 0.6, 0.0, 1.0)), rise = S(18) * (1.0f - a);
 			Shade(bg, W, H, a);
-			const auto& r = g_result;
-			const int   allowed = std::clamp(TierOf(g_job.h1), 0, 5);
-			const int   idx = r.tier, tierI = idx < 0 ? -1 : (std::min)(idx, 5);
-			const bool  past = r.past;
+			const int   allowed = c.allowed, tierI = c.tierI;
+			const bool  past = c.past;
 			static constexpr int kDmg[6] = { 1, 3, 5, 7, 8, 10 };
 			// the card's height: its parts stacked
-			const int   rows = g_bt ? 3 : 4;
+			const int   rows = static_cast<int>(c.rows.size());
 			const float h = S(34) + S(24) + F.g46->FontSize * 1.05f + S(26) + S(28) + S(34) + S(26) + S(34) + S(22) * ((rows + 1) / 2) * 1.25f + S(30) + S(56) + S(30);
 			const float y0 = H * 0.5f - h * 0.5f + rise;
 			BeginArea("##res", ImVec2(0, y0), ImVec2(W, h));
@@ -1789,7 +1845,7 @@ namespace Grind
 			y += F.g46->FontSize * 1.05f + S(14);
 			Ornament(dl, W * 0.5f, y, (std::min)(S(520), W * 0.8f));
 			y += S(12);
-			RichC(dl, F.g18, W * 0.5f, y, Alpha(kDimC, a), Alpha(kDimC, a), idx >= 0 ? TrF("+{} damage", past ? 13 : kDmg[tierI]) : Tr("no bonus"), false);
+			RichC(dl, F.g18, W * 0.5f, y, Alpha(kDimC, a), Alpha(kDimC, a), tierI >= 0 ? TrF("+{} damage", past ? 13 : kDmg[tierI]) : Tr("no bonus"), false);
 			y += S(28);
 			// the ladder
 			{
@@ -1815,70 +1871,73 @@ namespace Grind
 				}
 			}
 			y += S(34);
-			// the rule
-			std::string rule;
-			const std::string al = Tr(he::kTiers[allowed]);
-			if (r.full && !r.blued) {
-				rule = TrF(g_bt ? "<b>Dressed by hand.</b> One tier above what your Smithing allows ({}){}." : "<b>Hand-honed.</b> One tier above what your Smithing allows ({}){}.", al, past ? Tr(", beyond Legendary") : "");
-			} else if (r.blued) {
-				rule = TrF("<b>Temper lost.</b> One tier below what your Smithing allows ({}).", al);
-			} else if (!r.legMiss.empty()) {
-				rule = TrF("<b>Not quite Legendary.</b> Every edge is keen, but {}. Legendary work has to be flawless to go beyond.", Tr(r.legMiss));
-			} else {
-				rule = g_bt ? TrF("Your Smithing allows <b>{}</b>. Dress every face flat and true to go one tier higher.", al)
-				            : TrF("Your Smithing allows <b>{}</b>. Bring every edge to 100% to go one tier higher.", al);
-			}
-			RichC(dl, F.g15, W * 0.5f, y, Alpha(IM_COL32(235, 229, 214, 217), a), Alpha(kInkC, a), rule, false);
+			RichC(dl, F.g15, W * 0.5f, y, Alpha(IM_COL32(235, 229, 214, 217), a), Alpha(kInkC, a), c.rule, false);
 			y += S(26);
-			// the verdict
-			std::string v;
-			if (g_bt) {
-				v = r.blued ? Tr("Too much heat: a face blued and lost its temper. It will dent again at the first hard blow.")
-				  : r.full  ? Tr("Every face clean, flat and square. It will strike true.")
-				  : r.flat < 0.85 ? Tr("Dressed, but rocked on the stone: the faces have rounded over and will glance off.")
-				  : r.sharpness < 0.6 ? Tr("Old dents remain. Keep each face on the stone until it comes up bright.") : Tr("Nearly there. A few dents remain.");
-			} else {
-				v = r.lost > 0.25 ? Tr("Too much heat. Long stretches blued and lost their temper, and that edge won't hold.")
-				  : idx < 0 ? (r.keen < 0.25 ? Tr("No better than when you picked it up. The edge still glints all along its length.") : Tr("Not there yet. Keep working the whole length."))
-				  : r.lost > 0.08 ? Tr("Keen in places, but the blued stretches won't hold. Mind the heat next time.")
-				  : r.keen < 0.55 ? Tr("Only part of the way there. Keep working the whole length.")
-				  : r.even < 0.7 ? Tr("Uneven. Some stretches bite and others slide. Draw the whole length evenly.")
-				  : r.full ? Tr("The edge drinks the light. Not a glint from heel to tip.") : Tr("A good working edge. A few faint glints remain.");
-			}
-			RichC(dl, F.g19, W * 0.5f, y, Alpha(kInkC, a), Alpha(kInkC, a), v, false);
+			RichC(dl, F.g19, W * 0.5f, y, Alpha(kInkC, a), Alpha(kInkC, a), c.verdict, false);
 			y += S(34);
 			// the stats: two columns of bars
 			{
-				struct Row
-				{
-					const char* l;
-					double      v;
-				};
-				std::vector<Row> rs = g_bt ? std::vector<Row>{ { N_("Dressed"), r.sharpness }, { N_("Kept flat"), r.flat }, { N_("Temper kept"), 1.0 - r.lost } }
-				                           : std::vector<Row>{ { N_("Keenness"), r.keen }, { N_("Evenness"), r.even }, { N_("Temper kept"), 1.0 - r.lost }, { N_("Steel saved"), 1.0 - r.over } };
 				const float gw = (std::min)(S(760), W * 0.8f), cw = (gw - S(34)) * 0.5f, gx = W * 0.5f - gw * 0.5f;
-				for (std::size_t i = 0; i < rs.size(); ++i) {
+				for (std::size_t i = 0; i < c.rows.size(); ++i) {
 					const float x = gx + (i % 2) * (cw + S(34)), ry = y + (i / 2) * S(27);
-					const float vv = static_cast<float>(Clamp(rs[i].v, 0, 1));
-					dl->AddText(F.g15, F.g15->FontSize, ImVec2(x, ry), Alpha(kDimC, a), Tr(rs[i].l).c_str());
+					const float vv = static_cast<float>(Clamp(c.rows[i].second, 0, 1));
+					dl->AddText(F.g15, F.g15->FontSize, ImVec2(x, ry), Alpha(kDimC, a), Tr(c.rows[i].first).c_str());
 					const ImU32 fc = vv > 0.8f ? kInkC : vv > 0.5f ? kEmber : kBad;
 					BarP(dl, x + S(128), ry + S(5), cw - S(128) - S(70), S(10), vv * a, Alpha(fc, a));
 					const std::string pv = fmt::format("{}%", static_cast<int>(std::round(vv * 100)));
 					dl->AddText(F.g15, F.g15->FontSize, ImVec2(x + cw - TW(F.g15, pv), ry), Alpha(kInkC, a), pv.c_str());
 				}
-				y += S(27) * ((rs.size() + 1) / 2) + S(16);
+				y += S(27) * ((c.rows.size() + 1) / 2) + S(16);
 			}
 			// the choices
 			std::vector<std::pair<std::string, bool>> bs;
-			if (!r.full) {
-				bs.push_back({ Tr(g_bt ? "Keep working this head" : "Keep working this blade"), true });
+			if (!c.full) {
+				bs.push_back({ c.again, true });
 			}
-			bs.push_back({ Tr("Finished"), r.full });
+			bs.push_back({ Tr("Finished"), c.full });
 			const int hit = Buttons("res", bs, W * 0.5f, y);
 			if (hit >= 0) {
-				Post(!r.full && hit == 0 ? Act::Again : Act::Done);
+				Post(!c.full && hit == 0 ? Act::Again : Act::Done);
 			}
 			ImGui::End();
+		}
+
+		void DrawResult(float W, float H)
+		{
+			const auto& r = g_result;
+			Card        c;
+			c.tierI = r.tier < 0 ? -1 : (std::min)(r.tier, 5);
+			c.past = r.past;
+			c.allowed = std::clamp(TierOf(g_job.h1), 0, 5);
+			const std::string al = Tr(he::kTiers[c.allowed]);
+			if (r.full && !r.blued) {
+				c.rule = TrF(g_bt ? "<b>Dressed by hand.</b> One tier above what your Smithing allows ({}){}." : "<b>Hand-honed.</b> One tier above what your Smithing allows ({}){}.", al, r.past ? Tr(", beyond Legendary") : "");
+			} else if (r.blued) {
+				c.rule = TrF("<b>Temper lost.</b> One tier below what your Smithing allows ({}).", al);
+			} else if (!r.legMiss.empty()) {
+				c.rule = TrF("<b>Not quite Legendary.</b> Every edge is keen, but {}. Legendary work has to be flawless to go beyond.", Tr(r.legMiss));
+			} else {
+				c.rule = g_bt ? TrF("Your Smithing allows <b>{}</b>. Dress every face flat and true to go one tier higher.", al)
+				              : TrF("Your Smithing allows <b>{}</b>. Bring every edge to 100% to go one tier higher.", al);
+			}
+			if (g_bt) {
+				c.verdict = r.blued ? Tr("Too much heat: a face blued and lost its temper. It will dent again at the first hard blow.")
+				          : r.full  ? Tr("Every face clean, flat and square. It will strike true.")
+				          : r.flat < 0.85 ? Tr("Dressed, but rocked on the stone: the faces have rounded over and will glance off.")
+				          : r.sharpness < 0.6 ? Tr("Old dents remain. Keep each face on the stone until it comes up bright.") : Tr("Nearly there. A few dents remain.");
+				c.rows = { { N_("Dressed"), r.sharpness }, { N_("Kept flat"), r.flat }, { N_("Temper kept"), 1.0 - r.lost } };
+			} else {
+				c.verdict = r.lost > 0.25 ? Tr("Too much heat. Long stretches blued and lost their temper, and that edge won't hold.")
+				          : r.tier < 0 ? (r.keen < 0.25 ? Tr("No better than when you picked it up. The edge still glints all along its length.") : Tr("Not there yet. Keep working the whole length."))
+				          : r.lost > 0.08 ? Tr("Keen in places, but the blued stretches won't hold. Mind the heat next time.")
+				          : r.keen < 0.55 ? Tr("Only part of the way there. Keep working the whole length.")
+				          : r.even < 0.7 ? Tr("Uneven. Some stretches bite and others slide. Draw the whole length evenly.")
+				          : r.full ? Tr("The edge drinks the light. Not a glint from heel to tip.") : Tr("A good working edge. A few faint glints remain.");
+				c.rows = { { N_("Keenness"), r.keen }, { N_("Evenness"), r.even }, { N_("Temper kept"), 1.0 - r.lost }, { N_("Steel saved"), 1.0 - r.over } };
+			}
+			c.again = Tr(g_bt ? "Keep working this head" : "Keep working this blade");
+			c.full = r.full;
+			DrawCard(c, W, H);
 		}
 
 		void ToastLine(float W, float H)
@@ -1918,6 +1977,8 @@ namespace Grind
 				dl->AddCircle(ImVec2(cx, cy), 6.0f, IM_COL32(255, 60, 60, 255));
 			}
 		}
+
+#include "Bow.inl"
 	}
 
 	void OnDataLoaded()
@@ -1983,6 +2044,12 @@ namespace Grind
 			return;
 		}
 		HandleInput();
+		if (IsBow()) {
+			bow::Input();
+			bow::Step(dt);
+			bow::Look(dt);
+			return;
+		}
 		Step(dt);
 		if (g_phase == Phase::Reading) {
 			const double k = g_clock - g_readAt;
@@ -2032,22 +2099,30 @@ namespace Grind
 		const float W = io.DisplaySize.x, H = io.DisplaySize.y;
 		switch (g_phase) {
 		case Phase::Loading:
-			TextC(ImGui::GetBackgroundDrawList(), F.sans, W * 0.5f, H * 0.5f, kGrey, Tr("Reading the blade..."), 0.04f, 0.8f);
+			TextC(ImGui::GetBackgroundDrawList(), F.sans, W * 0.5f, H * 0.5f, kGrey, IsBow() ? Tr("Reading the bow...") : Tr("Reading the blade..."), 0.04f, 0.8f);
 			break;
 		case Phase::Ask:
 			AskCard(W, H);
 			break;
 		case Phase::Working:
 		case Phase::Reading:
-			Gauge(W, H);
-			Panel(W, H);
-			HintLine(W, H);
+			if (IsBow()) {
+				bow::Hud(W, H);
+			} else {
+				Gauge(W, H);
+				Panel(W, H);
+				HintLine(W, H);
+			}
 			if (g_confirm) {
 				ConfirmBox(W, H);
 			}
 			break;
 		case Phase::Result:
-			DrawResult(W, H);
+			if (IsBow()) {
+				bow::Result(W, H);
+			} else {
+				DrawResult(W, H);
+			}
 			break;
 		default:
 			break;
@@ -2055,7 +2130,7 @@ namespace Grind
 		KeyBar(W, H);
 		ToastLine(W, H);
 		DebugMarks();
-		if (!Overlay::GameCursorShown() && g_phase != Phase::Working) {
+		if (!Overlay::GameCursorShown() && (g_phase != Phase::Working || IsBow())) {
 			Ui::Cursor();
 		}
 	}

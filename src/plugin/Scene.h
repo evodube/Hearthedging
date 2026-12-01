@@ -102,6 +102,26 @@ namespace Scene
 	void SetFire(const hb::Vec3& a_pos, float a_heat);  // the fire's light; heat 0 is none
 	void SetHaze(const hb::Vec3& a_pos, float a_amount);  // heat shimmer rising from here; 0 is none
 	void SetSprites(std::vector<Render3D::Sprite>&& a_sprites);
+	void SetMeshes(std::vector<Render3D::Item>&& a_items);  // drawn with the props this frame (made in code: a string, a tool)
+	void SetFireColor(float a_r, float a_g, float a_b);      // the fire's light's colour (default an orange fire)
+
+	// A skinned mesh (a bow, its limbs on bones): its skeleton and every vertex, read back from the graphics card (false
+	// until they're in, or if it has no skin). Bones are given local to their parent bone (-1: in the mesh's own space,
+	// game units); vertices in the mesh's own space as loaded, with the bone that carries most of each.
+	struct SkinInfo
+	{
+		std::vector<std::string> names;
+		std::vector<int>         parent;
+		std::vector<hb::Vec3>    t;
+		std::vector<hb::Quat>    q;
+		std::vector<hb::Vec3>    verts;
+		std::vector<int>         dom;
+	};
+	bool Skin(Id a_id, SkinInfo& a_out);
+	// Its bones where they are now (each in the mesh's own space, by SkinInfo's order): drawn bent so, from then on
+	void SetSkinPose(Id a_id, const std::vector<hb::Vec3>& a_t, const std::vector<hb::Quat>& a_q);
+	// Leaves out the triangles that lie on these bones (a bow's own string, drawn rigid on it)
+	void DropBoneTris(Id a_id, const std::vector<int>& a_bones);
 
 	// Lab space <-> screen pixels
 	bool  Project(const hb::Vec3& a_p, float& a_sx, float& a_sy);

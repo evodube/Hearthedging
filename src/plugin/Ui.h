@@ -16,7 +16,7 @@ namespace Ui
 			   *title = nullptr, *titleMid = nullptr;
 		ImFont *book = nullptr, *bookIt = nullptr, *bookSC = nullptr, *bookSCsm = nullptr, *hand = nullptr, *handBig = nullptr;
 		// the grindstone's own (the preview's HUD): Barlow Condensed at its sizes
-		ImFont *g13 = nullptr, *g14 = nullptr, *g15 = nullptr, *g17 = nullptr, *g18 = nullptr, *g19 = nullptr, *g21 = nullptr, *g34 = nullptr, *g46 = nullptr, *g15b = nullptr;
+		ImFont *g13 = nullptr, *g14 = nullptr, *g15 = nullptr, *g17 = nullptr, *g18 = nullptr, *g19 = nullptr, *g21 = nullptr, *g34 = nullptr, *g46 = nullptr, *g15b = nullptr, *g30 = nullptr, *g16 = nullptr;
 	};
 	extern Fonts F;
 	extern float g_ui;
