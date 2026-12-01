@@ -2321,8 +2321,8 @@ namespace bow
 			const V A = g + back * 0.08;
 			Box(wood, { QAxis({ 0, 1, 0 }, std::atan2(-back.z, back.x)), { A.x, g.y - 0.035, A.z } }, { 0.16, 0.035, 0.03 });
 			const Quat sq = QFromUnit({ 0, 0, 1 }, ax);
-			for (double dy : { -0.035, 0.035 }) {
-				Torus(leather, { sq, { g.x, g.y + dy, g.z } }, 1, 0.026, 0.006, 8, 24);
+			for (double dy : { -0.035, 0.035 }) {  // (either side of the arm, centred on it)
+				Torus(leather, { sq, { g.x, g.y - 0.035 + dy, g.z } }, 1, 0.026, 0.006, 8, 24);
 			}
 			items.push_back(MeshItem(std::move(wood), 7, TX.wood, TX.woodN, 0xb89a7a, 8, 0.03));
 			items.push_back(MeshItem(std::move(leather), 8, nullptr, nullptr, 0x3b2616, 12, 0.05));

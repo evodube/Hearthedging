@@ -126,6 +126,18 @@ namespace Ui
 				}
 			}
 		}
+		{
+			// the interface's own marks, which Barlow doesn't have: the tick (a step done) and the pointer (the edge in
+			// hand), from Windows' symbol font
+			Fallback f;
+			f.files = { "seguisym.ttf", "segoeui.ttf", "arialuni.ttf" };
+			ImFontGlyphRangesBuilder b;
+			for (const ImWchar c : { static_cast<ImWchar>(0x2713), static_cast<ImWchar>(0x25B8) }) {
+				b.AddChar(c);
+			}
+			b.BuildRanges(&f.ranges);
+			fallbacks.push_back(std::move(f));
+		}
 		static std::vector<ImVector<ImWchar>> s_ranges;  // the atlas reads the ranges when it builds
 		s_ranges.clear();
 		s_ranges.reserve(fallbacks.size());
