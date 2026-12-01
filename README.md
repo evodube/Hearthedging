@@ -17,12 +17,17 @@ Use a grindstone as always and improve a weapon in the game's own menu. Then:
 
 ## What it earns
 
-Your Smithing sets the tier, as the game's grindstone does. Every edge (or face) at 100% without blueing the steel earns
-one tier above it (`TierStep`), past Legendary more again (`BeyondLegendary`); blued steel costs a tier. A bow restrung
-perfectly (seated first time, the brace height on the notch, waxed loop to loop, served tight) earns the same; a limb
-overstressed (bent too far, too long) costs a tier. At Legendary
-the true angle is narrower, the steel heats faster, and a 100% only goes beyond with not one spot blued (a head only
-with its faces kept truly flat).
+Your Smithing sets the tier, as the game's grindstone does. Each job ends with an **Overall**: 90% or more earns one
+tier above it (`TierStep`), past Legendary more again (`BeyondLegendary`); under 90% it stays. Blued steel, or a bow's
+limb overstressed (bent too far, too long), costs a tier.
+
+- Blades: keenness counts 60%; evenness, temper kept and steel saved the other 40%. Keenness counts each spot's edge
+  angle: ground off the right one, it stays capped until ground true again. Steel saved is what came off past what each
+  spot needed; evenness, the same bevel along the whole edge.
+- Maces and warhammers: dressed counts 60%; kept flat, temper kept and steel saved the other 40%.
+- Bows and crossbows: fitted, brace height, waxed, served and limb kept sound, evenly.
+
+At Legendary the true angle is narrower, the steel heats faster, and the guides are gone.
 
 ## Every weapon
 
