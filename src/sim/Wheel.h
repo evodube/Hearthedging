@@ -2,6 +2,7 @@
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -118,15 +119,14 @@ namespace he
 	{
 		int         allowed = 0;  // what the Smithing allows (0 Fine .. 5 Legendary)
 		int         tier = 0;     // what it came out as (6: beyond Legendary); -1 none
-		bool        full = false; // every edge (face) at 100% and nothing more asked of it
+		bool        full = false; // Overall 90% or more: a tier up
+		double      overall = 0.0;    // the job as a whole: 60% how keen (dressed), 40% the rest (Overall())
 		bool        blued = false;
 		bool        past = false;
 		double      sharpness = 0.0;  // 0..1 (dressed, for a head)
 		double      flat = 1.0;       // heads: how flat the faces stayed
 		double      lost = 0.0;       // the share of the edge blued
 		double      keen = 0.0, even = 1.0, over = 0.0;  // blades: mean keenness, how even along the edge, steel ground away
-		std::string legMiss;          // Legendary: why a 100% didn't go beyond
-		std::string shortOf;          // every edge keen, but not a full job: why (uneven, steel ground away)
 	};
 
 	class Work
@@ -233,4 +233,9 @@ namespace he
 
 	// The tier a result earns: Smithing's own (a_allowed), one higher for a full job, one lower if the steel blued
 	Result Grade(int a_allowed, bool a_full, bool a_blued);
+	// Overall: what it's graded on. Keenness (dressed) counts 60%, evenness (kept flat), temper kept and steel saved the
+	// other 40% between them. 90% or more (as shown, rounded) is a tier up
+	inline constexpr double kRankUp = 0.9;
+	inline double Overall(double a_main, double a_b, double a_c, double a_d) { return 0.6 * a_main + 0.4 * (a_b + a_c + a_d) / 3.0; }
+	inline bool   RanksUp(double a_overall) { return std::round(a_overall * 100.0) >= kRankUp * 100.0; }
 }

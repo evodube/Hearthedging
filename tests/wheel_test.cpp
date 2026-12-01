@@ -148,15 +148,15 @@ int main()
 	r = Sharpen(Sword(0.25, Kind::WarAxe, 1), 5, 0.0, true);
 	Check(r.full && r.past, "war axe (one edge) at Legendary: beyond");
 
-	// grinding on: a full job needs the steel kept and the bevel true, not just every spot keen at the end
+	// Overall (90% for a tier up): keenness 60%, evenness, temper and steel saved the rest. Every spot keen at the end
+	// isn't enough on its own: ground on, or the bevel never true, and it falls short
 	r = SharpenThen(3, 0.0, 0.0, 60.0);
-	Check(!r.full && r.tier == 3 && !r.shortOf.empty(), "ground on a minute after it's done at Exquisite: keen, but not a full job (steel)");
+	Check(!r.full && r.tier == 3 && r.overall < 0.9, "ground on a minute after it's done at Exquisite: keen, but under 90% Overall");
 	r = SharpenThen(3, 10.0, 30.0, 0.0);
-	Check(r.full, "begun 10 degrees steep, then put right, at Exquisite: still a full job");
-	r = SharpenThen(5, 10.0, 30.0, 0.0);
-	Check(!r.full, "begun 10 degrees steep at Legendary: too much steel off putting it right");
+	Check(r.full && r.overall < 0.95, "begun 10 degrees steep, then put right: a tier up, though the steel and evenness show it");
 	r = Sharpen(Sword(0.8), 3, 6.0, false, 0.45, 300);
-	Check(!r.full, "6 degrees off at Exquisite: the bevel's never true, so never a full job");
+	Check(!r.full, "6 degrees off at Exquisite: the bevel's never true, so never 90%");
+	Check(!RanksUp(Overall(0.8, 1, 1, 1)) && RanksUp(Overall(0.9, 0.9, 0.9, 0.9)) && RanksUp(0.896) && !RanksUp(0.894), "Overall: keenness counts 60%; 80% keen isn't enough however clean the rest; 90% as shown");
 
 	// overheating: held still, pressed hard, no water
 	{
@@ -179,8 +179,6 @@ int main()
 	Check(r.full && r.tier == 4, "mace held square at Exquisite: one tier up");
 	r = Dress(4, 5, 0.5);
 	Check(r.full && r.past, "mace held square at Legendary: beyond");
-	r = Dress(4, 5, 0.633);
-	Check(!r.full, "mace rocked 4 degrees at Legendary: misses");
 	r = Dress(4, 3, 0.633);
 	Check(r.full, "mace rocked 4 degrees at Exquisite: fine");
 	r = Dress(2, 3, 0.5);

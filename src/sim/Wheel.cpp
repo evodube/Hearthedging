@@ -305,12 +305,7 @@ namespace he
 			lostAll += BluedShare(e);
 		}
 		lostAll /= std::max(1, Count());
-		const bool  edged = AllDone();
-		const bool  blued = lostAll > 0.08;
-		std::string legMiss;
-		if (Legendary() && edged && !blued && lostAll > 0.0) {
-			legMiss = "a touch of blue on the edge";  // Legendary: not one spot may have blued
-		}
+		const bool blued = lostAll > 0.08;
 		// keenness: each spot's, its edge's angle counted. Steel saved: what was ground away past what each spot needed to
 		// come keen from how dull it came (overgrinding, and grinding again what a wrong angle or a rolled edge spoiled).
 		// Evenness: the finished bevel, the same along the edge (as much off everywhere, at the same angle), not just
@@ -331,20 +326,15 @@ namespace he
 			saved = 1.0 - std::clamp((exM - 0.5) / 2.5, 0.0, 1.0);
 			even = 1.0 - std::clamp((exSd - 0.6) / 2.0 + std::max(0.0, bvSd - 1.0) / 4.0, 0.0, 1.0);
 		}
-		// a full job: every spot keen (its edge true), evenly, without grinding steel away. Legendary asks more of both
-		const double evenMin = Legendary() ? 0.8 : 0.7, savedMin = Legendary() ? 0.8 : 0.7;
-		std::string  short_;
-		if (edged && legMiss.empty() && !blued) {
-			short_ = even < evenMin ? "uneven: more ground off some stretches than others" : saved < savedMin ? "too much steel ground away" : "";
-		}
-		Result r = Grade(skill, edged && legMiss.empty() && short_.empty(), blued);
+		// a tier up: Overall 90% or more. Blued, a tier down whatever the rest
+		const double overall = Overall(keen, even, 1.0 - lostAll, saved);
+		Result       r = Grade(skill, RanksUp(overall), blued);
+		r.overall = overall;
 		r.sharpness = Sharpness();
 		r.keen = keen;
 		r.even = even;
 		r.over = 1.0 - saved;
-		r.shortOf = short_;
 		r.lost = lostAll;
-		r.legMiss = legMiss;
 		return r;
 	}
 
@@ -492,15 +482,13 @@ namespace he
 		}
 		ex /= std::max<std::size_t>(1, faces.size());
 		const double saved = 1.0 - std::clamp((ex - 0.8) / 2.0, 0.0, 1.0);
-		const bool   flatOk = AllDone() && flat > (Legendary() ? 0.95 : 0.85), savedOk = saved >= (Legendary() ? 0.8 : 0.7);
-		Result       r = Grade(skill, flatOk && savedOk, lost > 0.0);
+		const double overall = Overall(Sharpness(), flat, 1.0 - lost, saved);
+		Result       r = Grade(skill, RanksUp(overall), lost > 0.0);
+		r.overall = overall;
 		r.sharpness = Sharpness();
 		r.flat = flat;
 		r.lost = lost;
 		r.over = 1.0 - saved;
-		if (flatOk && !savedOk && lost <= 0.0) {
-			r.shortOf = "the faces worn back further than they needed";
-		}
 		return r;
 	}
 }

@@ -1893,8 +1893,9 @@ namespace Grind
 			Ornament(dl, W * 0.5f, y, (std::min)(S(520), W * 0.8f));
 			y += S(20);
 			RichC(dl, F.g15, W * 0.5f, y, IM_COL32(235, 229, 214, 217), kInkC,
-				IsBow() ? Tr("<b>Restring it by hand:</b> a perfect restring earns a tier above. Overstressing the limb costs one.")
-				: Tr(g_bt ? "<b>Dress it by hand:</b> every face flat and true earns a tier above. Blueing the steel costs one." : "<b>Sharpen it by hand:</b> every edge at 100% earns a tier above. Blueing the steel costs one."), false);
+				IsBow() ? Tr("<b>Restring it by hand:</b> <b>90% Overall</b> or more earns a tier above what your Smithing allows; under 90%, it stays. Overstressing the limb costs a tier.")
+				: Tr(g_bt ? "<b>Dress it by hand:</b> <b>90% Overall</b> or more earns a tier above what your Smithing allows; under 90%, it stays. Blueing the steel costs a tier."
+				          : "<b>Sharpen it by hand:</b> <b>90% Overall</b> or more earns a tier above what your Smithing allows; under 90%, it stays. Blueing the steel costs a tier."), false);
 			y += S(36);
 			switch (Buttons("ask", { { IsBow() ? Tr("Restring by Hand") : Tr(g_bt ? "Dress by Hand" : "Sharpen by Hand"), true }, { Tr("Quick (the game's own)"), false } }, W * 0.5f, y)) {
 			case 0: Post(Act::ByHand); break;
@@ -1930,6 +1931,7 @@ namespace Grind
 			std::string                               rule, verdict, again;
 			std::vector<std::pair<const char*, double>> rows;
 			bool                                      full = false;
+			double                                    overall = 0.0;  // what it's graded on: 90% or more, a tier up
 		};
 		void DrawCard(const Card& c, float W, float H)
 		{
@@ -1942,7 +1944,7 @@ namespace Grind
 			static constexpr int kDmg[6] = { 1, 3, 5, 7, 8, 10 };
 			// the card's height: its parts stacked
 			const int   rows = static_cast<int>(c.rows.size());
-			const float h = S(34) + S(24) + F.g46->FontSize * 1.05f + S(26) + S(28) + S(34) + S(26) + S(34) + S(22) * ((rows + 1) / 2) * 1.25f + S(30) + S(56) + S(30);
+			const float h = S(34) + S(24) + F.g46->FontSize * 1.05f + S(26) + S(28) + S(34) + S(26) + S(34) + S(22) * ((rows + 1) / 2) * 1.25f + S(30) + S(56) + S(30) + S(36);
 			const float y0 = H * 0.5f - h * 0.5f + rise;
 			BeginArea("##res", ImVec2(0, y0), ImVec2(W, h));
 			auto* dl = ImGui::GetWindowDrawList();
@@ -1957,7 +1959,6 @@ namespace Grind
 				Text(dl, F.g46, ImVec2(x, y), Alpha(kInkC, a), tt, 0.09f);
 				if (!tier.empty()) {
 					const float tx = x + Measure(F.g46, tt, 0.09f);
-					Glow(dl, F.g46, ImVec2(tx, y), Alpha(IM_COL32(255, 190, 110, 255), 0.12f * a), tier, 0.0f, S(9));
 					dl->AddText(F.g46, F.g46->FontSize, ImVec2(tx, y), Alpha(IM_COL32(255, 255, 255, 255), a), tier.c_str());
 				}
 			}
@@ -2006,7 +2007,21 @@ namespace Grind
 					const std::string pv = fmt::format("{}%", static_cast<int>(std::round(vv * 100)));
 					dl->AddText(F.g15, F.g15->FontSize, ImVec2(x + cw - TW(F.g15, pv), ry), Alpha(kInkC, a), pv.c_str());
 				}
-				y += S(27) * ((c.rows.size() + 1) / 2) + S(16);
+				y += S(27) * ((c.rows.size() + 1) / 2) + S(10);
+			}
+			// Overall: what it's graded on
+			{
+				const int         pc = static_cast<int>(std::round(Clamp(c.overall, 0, 1) * 100));
+				const bool        up = pc >= 90;
+				const std::string lab = Tr("Overall"), pv = fmt::format("{}%", pc), need = up ? Tr("a tier up") : Tr("90% for a tier up");
+				const float       gap = S(14), w = TW(F.g21, lab) + gap + TW(F.g21, pv) + gap + TW(F.g15, need);
+				float             x = W * 0.5f - w * 0.5f;
+				dl->AddText(F.g21, F.g21->FontSize, ImVec2(x, y), Alpha(kDimC, a), lab.c_str());
+				x += TW(F.g21, lab) + gap;
+				dl->AddText(F.g21, F.g21->FontSize, ImVec2(x, y), Alpha(up ? kEmber : kInkC, a), pv.c_str());
+				x += TW(F.g21, pv) + gap;
+				dl->AddText(F.g15, F.g15->FontSize, ImVec2(x, y + (F.g21->FontSize - F.g15->FontSize) * 0.6f), Alpha(kDimC, a), need.c_str());
+				y += S(36);
 			}
 			// the choices
 			std::vector<std::pair<std::string, bool>> bs;
@@ -2029,22 +2044,17 @@ namespace Grind
 			c.past = r.past;
 			c.allowed = std::clamp(TierOf(g_job.h1), 0, 5);
 			const std::string al = Tr(he::kTiers[c.allowed]);
+			const int pc = static_cast<int>(std::round(r.overall * 100));
 			if (r.full && !r.blued) {
 				c.rule = TrF(g_bt ? "<b>Dressed by hand.</b> One tier above what your Smithing allows ({}){}." : "<b>Hand-honed.</b> One tier above what your Smithing allows ({}){}.", al, r.past ? Tr(", beyond Legendary") : "");
 			} else if (r.blued) {
 				c.rule = TrF("<b>Temper lost.</b> One tier below what your Smithing allows ({}).", al);
-			} else if (!r.legMiss.empty()) {
-				c.rule = TrF("<b>Not quite Legendary.</b> Every edge is keen, but {}. Legendary work has to be flawless to go beyond.", Tr(r.legMiss));
-			} else if (!r.shortOf.empty()) {
-				c.rule = g_bt ? TrF("<b>Dressed, but not a full job:</b> {}. Your Smithing allows <b>{}</b>.", Tr(r.shortOf), al)
-				              : TrF("<b>Keen, but not a full job:</b> {}. Your Smithing allows <b>{}</b>.", Tr(r.shortOf), al);
 			} else {
-				c.rule = g_bt ? TrF("Your Smithing allows <b>{}</b>. Dress every face flat and true, without wearing it away, to go one tier higher.", al)
-				              : TrF("Your Smithing allows <b>{}</b>. Bring every edge to 100%, evenly and at the right angle, to go one tier higher.", al);
+				c.rule = TrF("Overall <b>{}%</b>: under 90%, it stays at what your Smithing allows (<b>{}</b>).", pc, al);
 			}
 			if (g_bt) {
 				c.verdict = r.blued ? Tr("Too much heat: a face blued and lost its temper. It will dent again at the first hard blow.")
-				          : r.full  ? Tr("Every face clean, flat and square. It will strike true.")
+				          : r.sharpness >= 0.99 && r.flat >= 0.95 && r.over <= 0.3 ? Tr("Every face clean, flat and square. It will strike true.")
 				          : r.flat < 0.85 ? Tr("Dressed, but rocked on the stone: the faces have rounded over and will glance off.")
 				          : r.over > 0.3 ? Tr("Dressed, but ground on long after: the faces are worn back further than they needed.")
 				          : r.sharpness < 0.6 ? Tr("Old dents remain. Keep each face on the stone until it comes up bright.") : Tr("Nearly there. A few dents remain.");
@@ -2056,12 +2066,13 @@ namespace Grind
 				          : r.keen < 0.55 ? Tr("Only part of the way there. Keep working the whole length.")
 				          : r.even < 0.7 ? Tr("Uneven. Some stretches bite and others slide. Draw the whole length evenly.")
 				          : r.over > 0.3 ? Tr("Keen, but ground hard: more steel off than the edge needed. It won't take many more of these.")
-				          : !r.full && r.keen > 0.95 ? Tr("Sharp, but the bevel isn't true in places: ground off the right angle, it won't hold its edge.")
-				          : r.full ? Tr("The edge drinks the light. Not a glint from heel to tip.") : Tr("A good working edge. A few faint glints remain.");
+				          : r.keen > 0.95 && r.keen < 0.99 ? Tr("Sharp, but the bevel isn't true in places: ground off the right angle, it won't hold its edge.")
+				          : r.keen >= 0.99 ? Tr("The edge drinks the light. Not a glint from heel to tip.") : Tr("A good working edge. A few faint glints remain.");
 				c.rows = { { N_("Keenness"), r.keen }, { N_("Evenness"), r.even }, { N_("Temper kept"), 1.0 - r.lost }, { N_("Steel saved"), 1.0 - r.over } };
 			}
 			c.again = Tr(g_bt ? "Keep working this head" : "Keep working this blade");
 			c.full = r.full;
+			c.overall = r.overall;
 			DrawCard(c, W, H);
 		}
 

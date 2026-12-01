@@ -1647,6 +1647,7 @@ namespace bow
 	{
 		bool        full = false, over = false;
 		int         tier = -1;  // the tier it ends at (-1 none; past 5 beyond Legendary)
+		double      overall = 0;  // the five, evenly: 90% or more, a tier up
 		double      fit = 0, height = 0, waxM = 0, served = 0, sound = 1;
 		std::string verdict, rule;
 	};
@@ -1677,7 +1678,10 @@ namespace bow
 		const double hs = BS.hErrSet.value_or(1.0);
 		const double fit = BS.seated ? Clamp(1 - 0.25 * BS.slips, 0, 1) : 0, height = BS.locked ? (hs <= 0.004 ? 1 : Clamp(1 - (hs - 0.004) / 0.06, 0, 1)) : 0, sound = 1 - Clamp(BS.strain, 0, 1);
 		const bool   served = BS.serve && BS.serve->done;
-		const bool   full = !BS.old && BS.seated && BS.slips == 0 && BS.locked && hs <= (LEG() ? 0.012 : 0.022) && waxAll && served && BS.serve->gaps <= (LEG() ? 0 : 1);
+		const double servedV = served ? Clamp(1 - BS.serve->gaps * 0.12, 0, 1) : BS.serve ? BS.serve->wraps / kServeN * 0.5 : 0;
+		const double overall = BS.old ? 0.0 : (fit + height + waxM + servedV + sound) / 5.0;
+		const bool   full = he::RanksUp(overall);
+		const bool   perfect = !BS.old && BS.seated && BS.slips == 0 && BS.locked && hs <= (LEG() ? 0.012 : 0.022) && waxAll && served && BS.serve->gaps <= (LEG() ? 0 : 1);
 		const bool   over = BS.strain > 0.5;
 		const int    allowed = Skill(), idx = allowed + (full && !over ? 1 : 0) - (over ? 1 : 0);
 		Res          r;
@@ -1687,20 +1691,22 @@ namespace bow
 		r.fit = fit;
 		r.height = height;
 		r.waxM = waxM;
-		r.served = served ? Clamp(1 - BS.serve->gaps * 0.12, 0, 1) : BS.serve ? BS.serve->wraps / kServeN * 0.5 : 0;
+		r.served = servedV;
+		r.overall = overall;
 		r.sound = sound;
 		const std::string al = Tr(he::kTiers[std::clamp(allowed, 0, 5)]);
 		r.rule = full && !over ? TrF("<b>Restrung by hand.</b> One tier above what your Smithing allows ({}){}.", al, idx > 5 ? Tr(", beyond Legendary") : "")
 		       : over          ? TrF("<b>Limb overstressed.</b> One tier below what your Smithing allows ({}).", al)
-		                       : TrF("Your Smithing allows <b>{}</b>. A perfect restring goes one tier higher.", al);
+		                       : TrF("Overall <b>{}%</b>: under 90%, it stays at what your Smithing allows (<b>{}</b>).", static_cast<int>(std::round(overall * 100)), al);
 		r.verdict = over      ? Tr("You bent it too far, too long. The limb has taken a set and will never cast quite true.")
-		          : full      ? Tr("A fresh string, snug in both nocks, at just the right height, and waxed from loop to loop.")
+		          : perfect   ? Tr("A fresh string, snug in both nocks, at just the right height, and waxed from loop to loop.")
 		          : BS.old    ? Tr("The old string is still on. Nothing has changed.")
 		          : !BS.seated ? Tr("The new string never seated. The bow is unstrung.")
 		          : !BS.locked ? Tr("Strung, but the brace height was never set. It will cast, but not cleanly.")
 		          : hs > (LEG() ? 0.012 : 0.02) ? (BS.hErr < 0 ? Tr("The string sits too low. It will slap your wrist.") : Tr("The string sits too high. You lose cast."))
 		          : !waxAll ? Tr("Bare stretches on the new string will fray.")
-		                    : Tr("A good string, but it took more than one try to seat.");
+		          : BS.slips > 0 ? Tr("A good string, but it took more than one try to seat.")
+		                    : Tr("A good string, but the serving has gaps where the thread didn't lie close.");
 		g_res = r;
 		// what it's worth: the game's own, a tier more for a perfect restring (past Legendary, more again), a tier less
 		// for an overstressed limb
@@ -2852,6 +2858,7 @@ namespace bow
 		c.rows = { { N_("Fitted"), r.fit }, { N_("Brace height"), r.height }, { N_("Waxed"), r.waxM }, { N_("Served"), r.served }, { N_("Limb kept sound"), r.sound } };
 		c.again = Tr("Keep working this bow");
 		c.full = r.full;
+		c.overall = r.overall;
 		DrawCard(c, W, H);
 	}
 }
