@@ -172,6 +172,14 @@ namespace Grind
 			bool Running();
 			void Again();
 		}
+		// the smithy round it at night (Smithy.inl, at the end)
+		namespace smithy
+		{
+			void Build();
+			void Place(const Vec3* a_lamp);
+			void Fire(std::vector<Render3D::Sprite>& a_out);
+			const std::vector<Render3D::Item>& Items();
+		}
 
 		// the grindstone's watch
 		std::atomic<bool> g_atWheel{ false }, g_inCrafting{ false };
@@ -588,11 +596,11 @@ namespace Grind
 			}
 			P.weapon = Scene::Add(g_job.model);
 			if (P.weapon >= 0) {
-				Scene::HideShapes(P.weapon, { "scb", "scabbard", "blood", "sheath" });
+				Scene::HideShapes(P.weapon, { "scb", "scabbard", "blood", "sheath", "swordholder" });
 				Scene::Hide(P.weapon, true);
 			}
-			Scene::SetFire({ -70.0, 40.0, 80.0 }, 0.55f);
-			Scene::SetShadowBox({ 0.0, 90.0, 0.0 }, 60.0f, 70.0f);
+			smithy::Build();
+			Scene::SetShadowBox({ 0.0, 90.0, 0.0 }, 70.0f, 80.0f);
 		}
 
 		// the edge's point at u, in the weapon's canonical frame (game units)
@@ -970,15 +978,20 @@ namespace Grind
 				Render3D::Sprite sp;
 				const double k = 1.0 - s.age / s.life;
 				sp.pos[0] = static_cast<float>(s.p.x), sp.pos[1] = static_cast<float>(s.p.y), sp.pos[2] = static_cast<float>(s.p.z);
-				sp.kind = s.mud ? Render3D::Sprite::Kind::Smoke : Render3D::Sprite::Kind::Ember;
+				sp.kind = s.mud ? Render3D::Sprite::Kind::Smoke : Render3D::Sprite::Kind::Streak;
 				sp.size = s.mud ? 0.25f : 0.09f;
-				// streaked along its flight, as the eye sees it
+				// a streak along its flight, its head where it is and its tail where it was 0.019 s ago, 2.4 pixels wide
+				// (the preview's)
 				float ax = 0, ay = 0, bx = 0, by = 0;
-				const Vec3 tail = s.p - s.v * 0.012;
+				const Vec3 tail = s.p - s.v * 0.019;
 				if (!s.mud && Scene::Project(s.p, ax, ay) && Scene::Project(tail, bx, by)) {
+					const Vec3  mid = (s.p + tail) * 0.5;
 					const float dx = ax - bx, dy = ay - by, len = std::sqrt(dx * dx + dy * dy);
-					sp.rot = std::atan2(dx, -dy);
-					sp.stretch = std::clamp(1.0f + len / std::max(1.0f, Scene::PixelsPerUnit(s.p) * sp.size * 2.0f), 1.0f, 14.0f);
+					const float ppu = std::max(0.01f, Scene::PixelsPerUnit(mid));
+					sp.pos[0] = static_cast<float>(mid.x), sp.pos[1] = static_cast<float>(mid.y), sp.pos[2] = static_cast<float>(mid.z);
+					sp.size = 1.2f * (std::max)(1.0f, g_ui) / ppu;
+					sp.rot = std::atan2(-dx, -dy);
+					sp.stretch = std::max(1.0f, len / (2.4f * (std::max)(1.0f, g_ui)));
 				}
 				const float a = static_cast<float>(s.mud ? k * 0.7 : std::pow(k, 0.6));
 				sp.color[0] = s.col[0] * (s.mud ? 1.0f : 3.0f), sp.color[1] = s.col[1] * (s.mud ? 1.0f : 3.0f), sp.color[2] = s.col[2] * (s.mud ? 1.0f : 3.0f), sp.color[3] = a;
@@ -994,6 +1007,7 @@ namespace Grind
 				gl.color[0] = 1.0f, gl.color[1] = 0.65f, gl.color[2] = 0.3f, gl.color[3] = static_cast<float>(std::min(1.0, g_sparkRate / 900.0) * 0.6);
 				out.push_back(gl);
 			}
+			smithy::Fire(out);
 			Scene::SetSprites(std::move(out));
 		}
 
@@ -1049,6 +1063,9 @@ namespace Grind
 				const double l2 = std::max(1e-6, d.Dot(d));
 				lk.cookAxis[0] = static_cast<float>(d.x / l2), lk.cookAxis[1] = static_cast<float>(d.y / l2), lk.cookAxis[2] = static_cast<float>(d.z / l2);
 				lk.cookRef[0] = static_cast<float>(a.x), lk.cookRef[1] = static_cast<float>(a.y), lk.cookRef[2] = static_cast<float>(a.z);
+				// only near the edge: the way out of it, and the 3 cm the colour fades over going in
+				const Vec3 out = (g_rot * Vec3{ static_cast<double>(g_blade.edges[e].sign), 0, 0 }).Normalized();
+				lk.spot[0] = static_cast<float>(out.x), lk.spot[1] = static_cast<float>(out.y), lk.spot[2] = static_cast<float>(out.z), lk.spot[3] = static_cast<float>(U(0.03));
 				const float gl = static_cast<float>(g_flash * 0.35);  // a glint when it comes keen
 				lk.emissive[0] = gl, lk.emissive[1] = gl * 0.92f, lk.emissive[2] = gl * 0.8f;
 			} else if (g_bt) {
@@ -1059,6 +1076,7 @@ namespace Grind
 					v = static_cast<float>(h * 0.8);
 				}
 				lk.cookAxis[0] = lk.cookAxis[1] = lk.cookAxis[2] = 0.0f;  // (all along: one band)
+				lk.spot[3] = 0.0f;
 				// a face coming up bright flashes
 				double fl = 0;
 				for (const auto& g : g_bt->faces) {
@@ -1210,6 +1228,11 @@ namespace Grind
 			}
 			PlaceWeapon(g_pos, g_rot);
 			TemperLook();
+			smithy::Place(nullptr);
+			{
+				auto items = smithy::Items();
+				Scene::SetMeshes(std::move(items));
+			}
 			DrawSparks();
 			// the camera: a little toward the work while it bites, and a shudder from the stone
 			g_push = Lerp(g_push, g_work->contact ? 1.0 : 0.0, Ease(g_work->contact ? 1.2 : 0.8, a_dt));
@@ -1643,7 +1666,7 @@ namespace Grind
 					L({ { Tr("Spin the stone"), false }, { Pad().a, true }, { Tr("hold"), false } });
 					L({ { Tr(g_bt ? "Slide and rock the head" : "Slide and angle the blade"), false }, { Tr("Left stick"), true } });
 					L({ { Tr("Press to the stone"), false }, { Pad().rt, true } });
-					L({ { Tr(g_bt ? "Next face" : "Turn the blade over"), false }, { Pad().y, true }, { "\xc2\xb7 " + Tr("Water"), false }, { Pad().rb, true } });
+					L({ { Tr(g_bt ? "Next face" : "Turn the blade over"), false }, { Pad().y, true } });
 					L({ { Tr("Done"), false }, { Pad().menu, true }, { "\xc2\xb7 " + Tr("Stop"), false }, { Pad().b, true } });
 				} else {
 					L({ { Tr("Spin the stone"), false }, { "Space", true }, { Tr("hold"), false } });
@@ -1653,7 +1676,7 @@ namespace Grind
 						L({ { Tr("Slide and angle the blade"), false }, { Tr("Mouse"), true } });
 					}
 					L({ { Tr("Press to the stone"), false }, { "LMB", true } });
-					L({ { Tr(g_bt ? "Next face" : "Turn the blade over"), false }, { "F", true }, { "\xc2\xb7 " + Tr("View"), false }, { "C", true }, { "\xc2\xb7 " + Tr("Water"), false }, { "W", true } });
+					L({ { Tr(g_bt ? "Next face" : "Turn the blade over"), false }, { "F", true }, { "\xc2\xb7 " + Tr("View"), false }, { "C", true } });
 					L({ { Tr("Done"), false }, { "Enter", true }, { "\xc2\xb7 " + Tr("Stop"), false }, { "Tab", true } });
 				}
 			}
@@ -2016,6 +2039,7 @@ namespace Grind
 		}
 
 #include "Bow.inl"
+#include "Smithy.inl"
 	}
 
 	void OnDataLoaded()

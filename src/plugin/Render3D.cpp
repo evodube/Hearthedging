@@ -35,6 +35,9 @@ cbuffer Frame : register(b0)
 	float4 occ[32];     // what's on the board as rough balls (middle, radius)
 	float4 occInfo;     // x: how many
 	float4 haze;        // heat shimmer rising from here (world), w: how strong
+	float4 lampPos;     // a lantern: where, w its reach (0 none)
+	float4 lampColor;
+	float4 fogC;        // rgb the fog's colour (linear), w its density per unit (exp2)
 };
 cbuffer Object : register(b1)
 {
@@ -230,10 +233,22 @@ float CookAt(float3 n, float3 w)
 	if (cookAxis.w < 1.5) return cookA.x;
 	if (cookAxis.w > 2.5) {
 		// along an axis (a blade's heat, heel to tip): xyz the axis over its length, cookRef.xyz where it starts
-		float  f = saturate(dot(w - cookRef.xyz, cookAxis.xyz)) * 11.0;
+		float t = dot(w - cookRef.xyz, cookAxis.xyz), m = 1;
+		if (cookAxis.w < 3.5 && any(cookAxis.xyz != 0)) {
+			// a blade's: only along the blade, and only near its edge (spot: the way out of the edge, w the width the
+			// colour fades over), as the preview's: never the grip, the guard or the flat
+			if (t < -0.03 || t > 1.03) return 0;
+			if (spot.w > 0) {
+				float3 dv = cookAxis.xyz / dot(cookAxis.xyz, cookAxis.xyz);
+				float  dd = dot(cookRef.xyz + dv * t - w, spot.xyz);
+				if (dd < -spot.w * 0.14) return 0;
+				m = 1 - smoothstep(0, spot.w, dd);
+			}
+		}
+		float  f = saturate(t) * 11.0;
 		int    i0 = (int)floor(f), i1 = min(i0 + 1, 11);
 		float  bands[12] = { cookA.x, cookA.y, cookA.z, cookA.w, cookB.x, cookB.y, cookB.z, cookB.w, cookC.x, cookC.y, cookC.z, cookC.w };
-		return lerp(bands[i0], bands[i1], frac(f));
+		return lerp(bands[i0], bands[i1], frac(f)) * m;
 	}
 	// by side: which band this normal faces, round the axis
 	float3 ax = normalize(cookAxis.xyz), e0 = normalize(cookRef.xyz), e1 = cross(ax, e0);
@@ -437,6 +452,16 @@ float4 Shade(VSOut i, bool cut, float3 q, float3 cn)
 	float  nlf = saturate(dot(N, Lf) * 0.85 + 0.15);
 	const float ao = 1;  // (the soft contact shading was taken out)
 	float3 light = hemi * ao + keyColor.rgb * nl * sh * lerp(1, ao, 0.6) + fire * nlf * lerp(1, ao, 0.7);
+	float3 lampL = 0, Hl = H;
+	if (lampPos.w > 0) {
+		// a lantern: steady, warm, falling off with distance
+		float3 toL = lampPos.xyz - i.wpos;
+		float  dl = length(toL);
+		float3 Ll = toL / max(dl, 1e-3);
+		lampL = lampColor.rgb * pow(saturate(1 - dl / lampPos.w), 2) * saturate(dot(N, Ll) * 0.9 + 0.1);
+		light += lampL;
+		Hl = normalize(Ll + V);
+	}
 	float3 H = normalize(L + V), Hf = normalize(Lf + V);
 	float  g = max(spec.w, 1);
 	float  norm = (g + 8) / 25.13;
@@ -461,6 +486,11 @@ float4 Shade(VSOut i, bool cut, float3 q, float3 cn)
 		env = Lin(texEnv.SampleLevel(smpWrap, R, 2).rgb) * misc.x * m * fres * (hemi * 2.2 + keyColor.rgb * 0.25);
 	}
 	float3 col = albedo * light + sp + env + emissive.rgb;
+	if (fogC.w > 0) {
+		// the night closing in with distance (the preview's fog)
+		float dc = length(camPos.xyz - i.wpos) * fogC.w;
+		col = lerp(fogC.rgb, col, exp(-dc * dc));
+	}
 	return float4(col * alpha, alpha);
 }
 
@@ -633,8 +663,16 @@ SPOut VSSprite(uint id : SV_VertexID)
 	if (kind == 0) { up = float3(0, 0, 1); }                       // flames stand upright
 	if (kind == 4) { right = float3(1, 0, 0); up = float3(0, 1, 0); }  // bubbles lie on the broth
 	float  cr = cos(spParams.z), sr = sin(spParams.z);
-	float2 r = float2(q.x * cr - q.y * sr, q.x * sr + q.y * cr);
-	float3 p = spPos.xyz + right * r.x * spPos.w + up * r.y * spPos.w * spParams.w;
+	float3 p;
+	if (kind == 6) {
+		// a streak: long along its own axis, then turned along its flight
+		float2 s = float2(q.x, q.y * spParams.w);
+		float2 r = float2(s.x * cr - s.y * sr, s.x * sr + s.y * cr);
+		p = spPos.xyz + right * r.x * spPos.w + up * r.y * spPos.w;
+	} else {
+		float2 r = float2(q.x * cr - q.y * sr, q.x * sr + q.y * cr);
+		p = spPos.xyz + right * r.x * spPos.w + up * r.y * spPos.w * spParams.w;
+	}
 	SPOut o;
 	o.svpos = mul(viewProj, float4(p, 1));
 	o.uv = q;
@@ -675,6 +713,11 @@ float4 PSSprite(SPOut i) : SV_Target
 		float  edge = pow(saturate(1.0 - length(w) * 0.95), 1.4);
 		float  a = edge * saturate(n * 1.7 - 0.3) * spColor.a;
 		return float4(spColor.rgb * a, a);
+	}
+	if (kind == 6) {
+		// the preview's streak: full across its middle, bright at the head, fading to its tail
+		float a = (1.0 - abs(uv.x)) * smoothstep(-1.0, 0.4, uv.y) * spColor.a;
+		return float4(spColor.rgb * a, 0);
 	}
 	if (kind == 2) {
 		float a = pow(saturate(1.0 - r), 2.5) * spColor.a;
@@ -814,6 +857,9 @@ float4 PSComposite(FSOut i) : SV_Target
 			float occ[32][4];
 			float occInfo[4];
 			float haze[4];
+			float lampPos[4];
+			float lampColor[4];
+			float fogC[4];
 		};
 		struct CBObject
 		{
@@ -1999,8 +2045,11 @@ float4 PSComposite(FSOut i) : SV_Target
 			}
 		}
 
-		// 1. the world behind: blurred and darkened, as Skyrim's menus do
-		if (layer) {
+		// 1. the world behind: blurred and darkened, as Skyrim's menus do (or a place of our own: its backdrop)
+		if (g_frame.own) {
+			const float bgc[4] = { g_frame.backdrop[0], g_frame.backdrop[1], g_frame.backdrop[2], 1.0f };
+			c->ClearRenderTargetView(backRTV, bgc);
+		} else if (layer) {
 			// the interface layer holds no world to blur: the menus under ours are wiped and the world, composited
 			// under the layer afterwards, darkened by it
 			const float veil[4] = { 0.0f, 0.0f, 0.0f, (std::min)(0.85f, 0.35f + g_frame.blur) };
@@ -2044,6 +2093,15 @@ float4 PSComposite(FSOut i) : SV_Target
 		lin(0xffe0bc, 1.05f, fr.keyColor);
 		lin(0xffd9a8, 0.36f, fr.sky);
 		lin(0x1a120a, 0.36f, fr.ground);
+		if (g_frame.own) {
+			std::memcpy(fr.keyColor, g_frame.keyColor, sizeof(float) * 3);
+			std::memcpy(fr.sky, g_frame.sky, sizeof(float) * 3);
+			std::memcpy(fr.ground, g_frame.ground, sizeof(float) * 3);
+			std::memcpy(fr.lampPos, g_frame.lamp, sizeof(fr.lampPos));
+			std::memcpy(fr.lampColor, g_frame.lampColor, sizeof(float) * 3);
+			std::memcpy(fr.fogC, g_frame.fogColor, sizeof(float) * 3);
+			fr.fogC[3] = g_frame.fog;
+		}
 		std::memcpy(fr.firePos, g_frame.fire, sizeof(fr.firePos));
 		std::memcpy(fr.fireColor, g_frame.fireColor, sizeof(float) * 3);
 		fr.fireColor[3] = g_frame.fireHeat;
@@ -2229,7 +2287,7 @@ float4 PSComposite(FSOut i) : SV_Target
 				for (int pass = 0; pass < 2; ++pass) {
 					c->OMSetBlendState(pass == 0 ? g_bsPremul : g_bsAdd, nullptr, 0xFFFFFFFF);
 					for (const auto& s : g_frame.sprites) {
-						const bool additive = s.kind == Sprite::Kind::Flame || s.kind == Sprite::Kind::Ember || s.kind == Sprite::Kind::Glow;
+						const bool additive = s.kind == Sprite::Kind::Flame || s.kind == Sprite::Kind::Ember || s.kind == Sprite::Kind::Glow || s.kind == Sprite::Kind::Streak;
 						if (additive != (pass == 1)) {
 							continue;
 						}

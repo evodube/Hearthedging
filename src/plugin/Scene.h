@@ -103,7 +103,10 @@ namespace Scene
 	void SetHaze(const hb::Vec3& a_pos, float a_amount);  // heat shimmer rising from here; 0 is none
 	void SetSprites(std::vector<Render3D::Sprite>&& a_sprites);
 	void SetMeshes(std::vector<Render3D::Item>&& a_items);  // drawn with the props this frame (made in code: a string, a tool)
-	void SetFireColor(float a_r, float a_g, float a_b);      // the fire's light's colour (default an orange fire)
+	void SetFireColor(float a_r, float a_g, float a_b, float a_reach = 0.0f);  // the fire's light's colour (default an orange fire), how far it reaches (0: by its heat)
+	// A place of its own round the lab (the smithy at night): the backdrop, fog, key light (its direction and colour),
+	// sky and ground fill, and a lantern, as Render3D::Frame's own fields give them; own = false: the world blurred
+	void SetPlace(const Render3D::Frame& a_place);
 
 	// A skinned mesh (a bow, its limbs on bones): its skeleton and every vertex, read back from the graphics card (false
 	// until they're in, or if it has no skin). Bones are given local to their parent bone (-1: in the mesh's own space,

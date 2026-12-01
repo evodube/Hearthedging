@@ -1702,32 +1702,22 @@ namespace bow
 		const double ly = !BW.xb ? kBowLift - 0.02 : 0;
 		if (!BW.xb && (st == St::Remove || (st == St::Brace && !BS.seated))) {  // working on the string: frame the end you're working on
 			const V base = (at(0.05, 0.8 + ly, 4.2) - at(-0.1, 0.92 + ly, 0)).Normalized();
-			auto    make = [&](bool push) {
-                Nocks();
-                const V lo = g_lo, up = g_up;
-                V       f;
-                double  d;
-                if (st == St::Remove) {
-                    if (BS.ph == Ph::R1) {
-                        f = up, d = 1.9;
-                    } else if (BS.ph == Ph::R2) {
-                        f = lo, d = 1.9;
-                    } else {
-                        f = VLerp(lo, up, 0.3), d = 3.2;
-                    }
-                } else if (BS.seated) {
-                    f = up, d = 1.6;
-                } else if (BS.ph == Ph::F1) {
-                    f = lo, d = 1.9;
-                } else if (BS.caught) {
-                    f = VLerp(up, lo, 0.08), d = 1.9;
-                } else {
-                    f = VLerp(lo, up, 0.68), d = 2.7;  // carrying the loop up: the upper half of the bow
-                }
-                if (push || BS.seated) {
-                    d *= 0.85;
-                }
-                return std::pair<V, V>{ f + base * d, f };
+			// the whole bow in view, tip to tip, leaning toward the end you're working on
+			auto make = [&](bool push) {
+				Nocks();
+				const V lo = g_lo, up = g_up, mid = VLerp(lo, up, 0.5);
+				V       end = up;
+				if (st == St::Remove) {
+					end = BS.ph == Ph::R1 ? up : BS.ph == Ph::R2 ? lo : mid;
+				} else if (!BS.seated && BS.ph == Ph::F1) {
+					end = lo;
+				}
+				const V f = VLerp(mid, end, 0.25);
+				double  d = std::max(2.6, 2.1 * BW.strLen);
+				if (push || BS.seated) {
+					d *= 0.92;
+				}
+				return std::pair<V, V>{ f + base * d, f };
 			};
 			if (!BS.heldRaw) {
 				BS.camLock.reset();
@@ -2369,6 +2359,9 @@ namespace bow
 				}
 			}
 		}
+		for (const auto& it : smithy::Items()) {
+			items.push_back(it);
+		}
 		Scene::SetMeshes(std::move(items));
 		// fibres and crumbs: specks
 		std::vector<Render3D::Sprite> sprites;
@@ -2389,11 +2382,11 @@ namespace bow
 		for (const auto& b : g_crumbs) {
 			speck(b, 0xa8803a, 0.0014);
 		}
+		smithy::Fire(sprites);
 		Scene::SetSprites(std::move(sprites));
 		// a lantern hung by the workbench
 		const V lamp = BW.root.q.Rotate({ 0.55, 1.5, 0.9 }) + V{ kBowPos.x, 0, kBowPos.z };
-		Scene::SetFire(ToLab(lamp), 0.35f);
-		Scene::SetFireColor(1.6f, 1.25f, 0.94f);
+		smithy::Place(&lamp);
 		Scene::SetShadowBox(ToLab(VLerp(kBowPos, BW.root.p, 0.5) + V{ 0, 0.6, 0 }), 100.0f, 100.0f);
 	}
 

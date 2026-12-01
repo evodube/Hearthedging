@@ -235,6 +235,15 @@ namespace Scene
 					n += "|";
 					n += o->name.c_str() ? o->name.c_str() : "";
 				}
+				// and its texture: a scabbard isn't always named one, but it wears a scabbard's texture (as the preview left them out)
+				auto* prop = a_geo->GetGeometryRuntimeData().shaderProperty.get();
+				auto* lit = prop ? netimmerse_cast<RE::BSLightingShaderProperty*>(prop) : nullptr;
+				auto* mat = lit ? static_cast<RE::BSLightingShaderMaterialBase*>(lit->material) : nullptr;
+				auto* set = mat ? mat->textureSet.get() : nullptr;
+				if (const char* tp = set ? set->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse) : nullptr; tp && *tp) {
+					n += "|tex:";
+					n += tp;
+				}
 			}
 			std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 			if (!a_p.keepShapes.empty()) {
@@ -260,6 +269,8 @@ namespace Scene
 		std::vector<Render3D::Sprite> g_sprites;
 		std::vector<Render3D::Item>   g_meshes;
 		float                         g_fireCol[3]{ 1.0f, 0.44f, 0.13f };
+		float                         g_fireReach = 0.0f;
+		Render3D::Frame               g_place;  // (own: a place of its own)
 		bool                          g_open = false, g_shown = false;
 		std::chrono::steady_clock::time_point g_shownAt{};
 
@@ -947,7 +958,7 @@ namespace Scene
 			const float u[3] = { r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0] };
 			auto        dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
 			const float view[16] = { r[0], r[1], r[2], -dot(r, eye), u[0], u[1], u[2], -dot(u, eye), -f[0], -f[1], -f[2], dot(f, eye), 0, 0, 0, 1 };
-			const float n = 1.0f, fa = 600.0f;
+			const float n = 1.0f, fa = 4000.0f;  // (far enough for a room round it)
 			const float proj[16] = { 1.0f / (g_th * aspect), 0, 0, 0, 0, 1.0f / g_th, 0, 0, 0, 0, fa / (n - fa), n * fa / (n - fa), 0, 0, -1, 0 };
 			for (int i = 0; i < 4; ++i) {
 				for (int j = 0; j < 4; ++j) {
@@ -1074,6 +1085,8 @@ namespace Scene
 		g_sprites.clear();
 		g_meshes.clear();
 		g_fireCol[0] = 1.0f, g_fireCol[1] = 0.44f, g_fireCol[2] = 0.13f;
+		g_fireReach = 0.0f;
+		g_place = Render3D::Frame{};
 		Render3D::Clear();
 		if (auto* q = RE::UIMessageQueue::GetSingleton()) {
 			q->AddMessage(kMenuName, RE::UI_MESSAGE_TYPE::kHide, nullptr);
@@ -1943,7 +1956,20 @@ namespace Scene
 
 	void SetSprites(std::vector<Render3D::Sprite>&& a_sprites) { g_sprites = std::move(a_sprites); }
 	void SetMeshes(std::vector<Render3D::Item>&& a_items) { g_meshes = std::move(a_items); }
-	void SetFireColor(float a_r, float a_g, float a_b) { g_fireCol[0] = a_r, g_fireCol[1] = a_g, g_fireCol[2] = a_b; }
+	void SetFireColor(float a_r, float a_g, float a_b, float a_reach) { g_fireCol[0] = a_r, g_fireCol[1] = a_g, g_fireCol[2] = a_b, g_fireReach = a_reach; }
+	void SetPlace(const Render3D::Frame& a_place)
+	{
+		g_place.own = a_place.own;
+		std::memcpy(g_place.backdrop, a_place.backdrop, sizeof(g_place.backdrop));
+		g_place.fog = a_place.fog;
+		std::memcpy(g_place.fogColor, a_place.fogColor, sizeof(g_place.fogColor));
+		std::memcpy(g_place.keyColor, a_place.keyColor, sizeof(g_place.keyColor));
+		std::memcpy(g_place.keyDir, a_place.keyDir, sizeof(g_place.keyDir));
+		std::memcpy(g_place.sky, a_place.sky, sizeof(g_place.sky));
+		std::memcpy(g_place.ground, a_place.ground, sizeof(g_place.ground));
+		std::memcpy(g_place.lamp, a_place.lamp, sizeof(g_place.lamp));
+		std::memcpy(g_place.lampColor, a_place.lampColor, sizeof(g_place.lampColor));
+	}
 
 	bool Project(const hb::Vec3& a_p, float& a_sx, float& a_sy)
 	{
@@ -2020,7 +2046,7 @@ namespace Scene
 		f.fire[1] = static_cast<float>(g_firePos.y);
 		f.fire[2] = static_cast<float>(g_firePos.z);
 		// the fire's glow: reaching further and brighter as it grows (onto the pot, the board, the dough)
-		f.fire[3] = 40.0f + 40.0f * std::clamp(g_fireHeat, 0.0f, 1.3f);
+		f.fire[3] = g_fireReach > 0.0f ? g_fireReach : 40.0f + 40.0f * std::clamp(g_fireHeat, 0.0f, 1.3f);
 		const float fh = std::clamp(g_fireHeat, 0.0f, 1.4f);
 		f.fireColor[0] = g_fireCol[0] * fh * 2.2f;
 		f.fireColor[1] = g_fireCol[1] * fh * 2.2f;
@@ -2031,6 +2057,18 @@ namespace Scene
 		f.haze[2] = static_cast<float>(g_hazePos.z);
 		f.haze[3] = g_haze;
 		f.sprites = g_sprites;
+		if (g_place.own) {
+			f.own = true;
+			std::memcpy(f.backdrop, g_place.backdrop, sizeof(f.backdrop));
+			f.fog = g_place.fog;
+			std::memcpy(f.fogColor, g_place.fogColor, sizeof(f.fogColor));
+			std::memcpy(f.keyColor, g_place.keyColor, sizeof(f.keyColor));
+			std::memcpy(f.keyDir, g_place.keyDir, sizeof(f.keyDir));
+			std::memcpy(f.sky, g_place.sky, sizeof(f.sky));
+			std::memcpy(f.ground, g_place.ground, sizeof(f.ground));
+			std::memcpy(f.lamp, g_place.lamp, sizeof(f.lamp));
+			std::memcpy(f.lampColor, g_place.lampColor, sizeof(f.lampColor));
+		}
 		for (auto& p : g_props) {
 			if (!p.used || !p.placed || p.hidden || !p.node) {
 				continue;

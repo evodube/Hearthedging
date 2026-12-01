@@ -84,7 +84,8 @@ namespace Render3D
 			Ember = 2,  // a bright speck, additive
 			Glow = 3,   // a soft radial glow, additive
 			Bubble = 4, // a ring on the broth
-			Grain = 5   // a speck of salt or flour
+			Grain = 5,  // a speck of salt or flour
+			Streak = 6  // a spark's streak: rot turns it along its flight, stretch its length over its width; bright at its head
 		};
 		float pos[3]{};
 		float size = 1.0f;       // half-width (world units)
@@ -116,6 +117,16 @@ namespace Render3D
 		float               haze[4]{};  // heat shimmer rising from here (world), and how strong (0: none)
 		float               exposure = 1.1f;
 		bool                show = false;
+		// a place of its own around it (the smithy at night, as the preview's), not the game's world blurred behind:
+		// its own backdrop colour and fog, and its own lights (in place of the warm key light and room fill)
+		bool                own = false;
+		float               backdrop[3]{ 0.024f, 0.031f, 0.043f };  // sRGB
+		float               fog = 0.0f;                            // per game unit (exp2)
+		float               fogColor[3]{ 0.0021f, 0.0025f, 0.0034f };  // linear
+		float               keyColor[3]{ 1, 1, 1 };                // linear, its brightness included
+		float               sky[3]{}, ground[3]{};
+		float               lamp[4]{};       // a second light (a lantern): where, and its reach (0: none)
+		float               lampColor[3]{};  // linear, its brightness included
 	};
 
 	void Prewarm();  // at load: compiles the shaders in the background, so the lab opens without a pause
