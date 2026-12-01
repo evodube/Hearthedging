@@ -452,7 +452,7 @@ float4 Shade(VSOut i, bool cut, float3 q, float3 cn)
 	float  nlf = saturate(dot(N, Lf) * 0.85 + 0.15);
 	const float ao = 1;  // (the soft contact shading was taken out)
 	float3 light = hemi * ao + keyColor.rgb * nl * sh * lerp(1, ao, 0.6) + fire * nlf * lerp(1, ao, 0.7);
-	float3 lampL = 0, Hl = H;
+	float3 lampL = 0;
 	if (lampPos.w > 0) {
 		// a lantern: steady, warm, falling off with distance
 		float3 toL = lampPos.xyz - i.wpos;
@@ -460,7 +460,6 @@ float4 Shade(VSOut i, bool cut, float3 q, float3 cn)
 		float3 Ll = toL / max(dl, 1e-3);
 		lampL = lampColor.rgb * pow(saturate(1 - dl / lampPos.w), 2) * saturate(dot(N, Ll) * 0.9 + 0.1);
 		light += lampL;
-		Hl = normalize(Ll + V);
 	}
 	float3 H = normalize(L + V), Hf = normalize(Lf + V);
 	float  g = max(spec.w, 1);
