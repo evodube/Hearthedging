@@ -121,8 +121,12 @@ namespace
 				spdlog::error("Could not install the Present hook - the lab will not appear");
 			}
 			break;
+		case SKSE::MessagingInterface::kPreLoadGame:
+			spdlog::info("[trace] Loading a save");
+			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
 		case SKSE::MessagingInterface::kNewGame:
+			spdlog::info("[trace] {}", a_msg->type == SKSE::MessagingInterface::kNewGame ? "New game started" : "Save loaded");
 			{
 				static bool s_input = false;
 				if (!s_input) {

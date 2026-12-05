@@ -1002,6 +1002,7 @@ namespace Scene
 			{
 				switch (a_message.type.get()) {
 				case RE::UI_MESSAGE_TYPE::kShow:
+					spdlog::info("[trace] Grindstone menu shown");
 					g_shown = true;
 					g_shownAt = std::chrono::steady_clock::now();
 					g_placed = false;
@@ -1012,6 +1013,7 @@ namespace Scene
 					break;
 				case RE::UI_MESSAGE_TYPE::kHide:
 				case RE::UI_MESSAGE_TYPE::kForceHide:
+					spdlog::info("[trace] Grindstone menu hidden ({})", a_message.type.get() == RE::UI_MESSAGE_TYPE::kForceHide ? "forced" : "closed");
 					if (g_shown) {
 						g_shown = false;
 						HushGame(false);
@@ -1065,6 +1067,7 @@ namespace Scene
 			return;
 		}
 		g_open = true;
+		spdlog::info("[trace] Opening the grindstone menu");
 		if (!g_root) {
 			g_root = RE::NiPointer<RE::NiNode>(RE::NiNode::Create(64));
 		}
@@ -1080,6 +1083,7 @@ namespace Scene
 			return;
 		}
 		g_open = false;
+		spdlog::info("[trace] Closing the grindstone menu");
 		Overlay::SetOpen(false);
 		RemoveAll();
 		g_sprites.clear();

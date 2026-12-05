@@ -382,6 +382,34 @@ namespace Grind
 			return f && f->workBenchData.benchType.get() == RE::TESFurniture::WorkBenchData::BenchType::kSmithingWeapon;
 		}
 
+		// [trace] what the crafting menu was opened from, once each time it opens (for reports from players)
+		std::atomic<bool> g_stationLogged{ false };
+		void TraceStation()
+		{
+			if (g_stationLogged.exchange(true)) {
+				return;
+			}
+			auto  m = Crafting();
+			auto* sub = m ? m->GetCraftingSubMenu() : nullptr;
+			auto* f = sub ? sub->furniture : nullptr;
+			if (!m) {
+				spdlog::info("[trace] Crafting menu: not found in the interface");
+				return;
+			}
+			if (!sub) {
+				spdlog::info("[trace] Crafting menu: no station menu inside it (visible {})", m->uiMovie && m->uiMovie->GetVisible());
+				return;
+			}
+			if (!f) {
+				spdlog::info("[trace] Crafting menu: no station furniture (visible {})", m->uiMovie && m->uiMovie->GetVisible());
+				return;
+			}
+			const auto* file = f->GetFile(0);
+			spdlog::info("[trace] Crafting menu at {:08X} \"{}\" from {}, bench type {}, grindstone {} (visible {})", f->GetFormID(),
+				f->GetName() ? f->GetName() : "", file ? file->GetFilename() : "?", static_cast<int>(f->workBenchData.benchType.get()),
+				AtGrindstone(), m->uiMovie && m->uiMovie->GetVisible());
+		}
+
 		// ---------------------------------------------------------------- the game's improvement levels
 		int TierOf(float a_health)
 		{
@@ -547,10 +575,14 @@ namespace Grind
 				return;
 			}
 			if (!g_atWheel) {
+				TraceStation();
 				if (AtGrindstone()) {
+					spdlog::info("[trace] At the grindstone: waiting for the lock");
 					std::lock_guard lk(g_mtx);
+					spdlog::info("[trace] At the grindstone: reading the pack");
 					Snapshot();
 					g_atWheel = true;
+					spdlog::info("[trace] At the grindstone: hushing the improve chime");
 					MuteImprove(true);
 					spdlog::info("At the grindstone: {} weapons watched", g_snap.size());
 				}
@@ -566,8 +598,10 @@ namespace Grind
 		void StartWatcher()
 		{
 			if (g_watcher.exchange(true)) {
+				spdlog::info("[trace] Station watcher already running");
 				return;
 			}
+			spdlog::info("[trace] Station watcher started");
 			std::thread([] {
 				while (g_inCrafting) {
 					std::this_thread::sleep_for(std::chrono::milliseconds(120));
@@ -580,6 +614,7 @@ namespace Grind
 					}
 				}
 				g_watcher = false;
+				spdlog::info("[trace] Station watcher stopped");
 			}).detach();
 		}
 
@@ -588,15 +623,44 @@ namespace Grind
 		public:
 			RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* a_e, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
 			{
+				// [trace] every menu that opens or closes (Tab at a station, what the game opens over it)
+				if (a_e) {
+					spdlog::info("[trace] Menu {} {}", a_e->menuName.c_str(), a_e->opening ? "opening" : "closing");
+				}
 				if (a_e && std::string_view(a_e->menuName.c_str()) == RE::CraftingMenu::MENU_NAME) {
 					if (a_e->opening) {
 						g_inCrafting = true;
 						g_atWheel = false;
+						g_stationLogged = false;
 						StartWatcher();
 					} else {
 						g_inCrafting = false;
 						g_atWheel = false;
-						SKSE::GetTaskInterface()->AddTask([] { MuteImprove(false); });
+						SKSE::GetTaskInterface()->AddTask([] {
+							spdlog::info("[trace] Crafting menu closed: giving the improve chime back");
+							MuteImprove(false);
+							spdlog::info("[trace] Crafting menu closed: done");
+						});
+					}
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+
+		// [trace] the keys pressed while a crafting menu is open (Tab, Esc, activate), so a report shows what was pressed last
+		class KeyTrace final : public RE::BSTEventSink<RE::InputEvent*>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_event, RE::BSTEventSource<RE::InputEvent*>*) override
+			{
+				if (!a_event || !g_inCrafting) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				for (auto* e = *a_event; e; e = e->next) {
+					auto* btn = e->AsButtonEvent();
+					if (btn && btn->IsDown()) {
+						spdlog::info("[trace] Key down at a station: device {} code {:X} ({})", static_cast<int>(e->GetDevice()), btn->GetIDCode(),
+							btn->QUserEvent().c_str());
 					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -2174,6 +2238,13 @@ namespace Grind
 		static MenuWatch s_watch;
 		if (auto* ui = RE::UI::GetSingleton()) {
 			ui->AddEventSink<RE::MenuOpenCloseEvent>(&s_watch);
+			spdlog::info("[trace] Watching menus");
+		} else {
+			spdlog::warn("[trace] No interface to watch menus on: the grindstone won't be noticed");
+		}
+		static KeyTrace s_keys;
+		if (auto* mgr = RE::BSInputDeviceManager::GetSingleton()) {
+			mgr->AddEventSink<RE::InputEvent*>(&s_keys);
 		}
 		if (!he::DetectSelfTest()) {
 			spdlog::warn("The edge finder's self-test failed: edges may be found wrongly");
