@@ -474,6 +474,7 @@ namespace Grind
 		}
 
 		void OpenWork();
+		void CloseWork();
 
 		void Poll()
 		{
@@ -637,6 +638,15 @@ namespace Grind
 						g_inCrafting = false;
 						g_atWheel = false;
 						SKSE::GetTaskInterface()->AddTask([] {
+							{
+								// the crafting menu closed under the grindstone (Tab, or another mod closing it): the
+								// grindstone closes with it, or it would hold the game paused with nothing under it
+								std::lock_guard lk(g_mtx);
+								if (Scene::IsOpen()) {
+									spdlog::warn("The crafting menu closed under the grindstone: closed it too, the game's own {} is kept", g_job.name);
+									CloseWork();
+								}
+							}
 							spdlog::info("[trace] Crafting menu closed: giving the improve chime back");
 							MuteImprove(false);
 							spdlog::info("[trace] Crafting menu closed: done");
@@ -847,6 +857,10 @@ namespace Grind
 		void OpenWork()
 		{
 			if (Scene::IsOpen()) {
+				return;
+			}
+			if (!Overlay::InstallInputSink()) {  // (normally in since the game data loaded: this is the last chance)
+				spdlog::error("No input for the grindstone: the game's own improvement is kept");
 				return;
 			}
 			ShowCrafting(false);

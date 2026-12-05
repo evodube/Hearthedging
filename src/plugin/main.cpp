@@ -115,6 +115,9 @@ namespace
 			Render3D::Prewarm();  // (the shaders, compiled in the background)
 			SteamOverlay::Init();
 			Grind::OnDataLoaded();
+			if (!Overlay::InstallInputSink()) {
+				spdlog::warn("Input events not reachable yet: trying again when a game starts");
+			}
 			if (SafeInstallPresentHook()) {
 				spdlog::info("Present hook installed");
 			} else {
@@ -127,14 +130,8 @@ namespace
 		case SKSE::MessagingInterface::kPostLoadGame:
 		case SKSE::MessagingInterface::kNewGame:
 			spdlog::info("[trace] {}", a_msg->type == SKSE::MessagingInterface::kNewGame ? "New game started" : "Save loaded");
-			{
-				static bool s_input = false;
-				if (!s_input) {
-					s_input = true;
-					if (!Overlay::InstallInputSink()) {
-						spdlog::error("Could not register for input events");
-					}
-				}
+			if (!Overlay::InstallInputSink()) {
+				spdlog::error("Could not register for input events");
 			}
 			Grind::OnGameLoaded();
 			break;
