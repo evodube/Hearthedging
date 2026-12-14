@@ -61,6 +61,8 @@ namespace Menu
 			Hint("What a flawless job adds to a weapon that's already Legendary.");
 			Changed(UI::SliderFloat(L("Smithing XP by hand").c_str(), &v.handXP, 0.0f, 3.0f, "%.2f"));
 			Hint("Smithing XP for the work at the stone, on top of the game's own for the improvement: this much of the game's, times your Overall. 1: a 100% job doubles it. 0: none.");
+			Changed(UI::SliderFloat(L("Level XP by hand").c_str(), &v.levelXP, 0.0f, 50.0f, "%.0f"));
+			Hint("Character XP toward your next level for the work at the stone, times your Overall (a Smithing level-up gives XP equal to the new skill level). 0: none.");
 			UI::SeparatorText(L("The look").c_str());
 			Choice("Heat colours", v.heatColours, { "On every weapon", "Only on the game's own weapons", "Off" });
 			Hint("The steel turning straw, bronze and blue as it heats. The game's own weapons only: none on a weapon a mod adds, whose mesh may not be what Hearthedging expects. The heat bar shows it either way.");

@@ -258,7 +258,8 @@ namespace Grind
 		// the outcome
 		he::Result g_result;
 		float      g_newHealth = 1.0f;
-		float      g_xpGive = 0.0f;  // Smithing XP for the work by hand (given on Finished)
+		float      g_xpGive = 0.0f;   // Smithing XP for the work by hand (given on Finished)
+		float      g_lvlGive = 0.0f;  // and character XP, toward the next level
 		bool       g_applied = false;
 
 		// sparks
@@ -509,6 +510,23 @@ namespace Grind
 			if (use > 0.0f) {
 				pc->AddSkillExperience(RE::ActorValue::kSmithing, use);
 				spdlog::info("  {:.1f} Smithing XP for the work by hand", a_xp);
+			}
+		}
+
+		// character XP, toward the next level (as a skill's level-up gives it). Past the threshold, the level is there to
+		// take in the skills menu, as after any skill's level-up
+		void GiveLevelXP(float a_xp)
+		{
+			auto* pc = RE::PlayerCharacter::GetSingleton();
+			auto* sk = pc ? pc->GetInfoRuntimeData().skills : nullptr;
+			if (!sk || !sk->data || a_xp <= 0.0f) {
+				return;
+			}
+			const bool could = sk->CanLevelUp();
+			sk->data->xp += a_xp;
+			spdlog::info("  {:.1f} XP toward the next level ({:.0f} / {:.0f})", a_xp, sk->data->xp, sk->data->levelThreshold);
+			if (!could && sk->CanLevelUp()) {
+				RE::DebugNotification(Tr("You can level up.").c_str());
 			}
 		}
 
@@ -918,6 +936,7 @@ namespace Grind
 			g_loadT = 0.0;
 			g_applied = false;
 			g_xpGive = 0.0f;
+			g_lvlGive = 0.0f;
 			g_toast.clear();
 			g_hint.clear();
 			g_hintCD.clear();
@@ -1072,6 +1091,7 @@ namespace Grind
 			}
 			g_newHealth = std::max(1.0f, g_job.h1 + delta);
 			g_xpGive = cfg.handXP * static_cast<float>(std::clamp(g_result.overall, 0.0, 1.0)) * g_job.xpGame;
+			g_lvlGive = cfg.levelXP * static_cast<float>(std::clamp(g_result.overall, 0.0, 1.0));
 		}
 
 		void Apply()
@@ -1081,6 +1101,7 @@ namespace Grind
 			}
 			g_applied = true;
 			GiveSmithXP(g_xpGive);  // the work by hand earns its own Smithing, as the game's improvement does
+			GiveLevelXP(g_lvlGive);  // and toward the character's next level
 			if (std::abs(g_newHealth - g_job.h1) < 0.0005f || !g_job.xl) {
 				return;
 			}
@@ -2109,6 +2130,9 @@ namespace Grind
 				std::string line = tierI >= 0 ? TrF("+{} damage", past ? 13 : kDmg[tierI]) : Tr("no bonus");
 				if (g_xpGive >= 0.5f) {
 					line += "  \xC2\xB7  " + TrF("+{} Smithing XP", static_cast<int>(std::round(g_xpGive)));
+				}
+				if (g_lvlGive >= 0.5f) {
+					line += "  \xC2\xB7  " + TrF("+{} level XP", static_cast<int>(std::round(g_lvlGive)));
 				}
 				RichC(dl, F.g18, W * 0.5f, y, Alpha(kDimC, a), Alpha(kDimC, a), line, false);
 			}

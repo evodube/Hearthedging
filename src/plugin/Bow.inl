@@ -1718,6 +1718,7 @@ namespace bow
 		}
 		g_newHealth = std::max(1.0f, g_job.h1 + delta);
 		g_xpGive = cfg.handXP * static_cast<float>(std::clamp(overall, 0.0, 1.0)) * g_job.xpGame;
+		g_lvlGive = cfg.levelXP * static_cast<float>(std::clamp(overall, 0.0, 1.0));
 		g_phase = Phase::Result;
 		g_phaseAt = g_clock;
 		GameSound::Play(GameSound::kImprove, kPV);  // the smithing menu's chime
