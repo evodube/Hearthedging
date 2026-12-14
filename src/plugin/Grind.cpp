@@ -498,13 +498,13 @@ namespace Grind
 		void GiveSmithXP(float a_xp)
 		{
 			auto* pc = RE::PlayerCharacter::GetSingleton();
-			auto* av = RE::ActorValueList::GetSingleton() ? RE::ActorValueList::GetSingleton()->GetActorValue(RE::ActorValue::kSmithing) : nullptr;
+			auto* av = RE::ActorValueList::GetActorValueInfo(RE::ActorValue::kSmithing);
 			if (!pc || a_xp <= 0.0f) {
 				return;
 			}
 			float use = a_xp;
 			if (av && av->skill && av->skill->useMult > 0.0f) {
-				use = std::max(0.0f, a_xp - av->skill->offsetMult) / av->skill->useMult;
+				use = (std::max)(0.0f, a_xp - av->skill->offsetMult) / av->skill->useMult;
 			}
 			if (use > 0.0f) {
 				pc->AddSkillExperience(RE::ActorValue::kSmithing, use);
