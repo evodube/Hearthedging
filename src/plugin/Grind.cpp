@@ -526,7 +526,7 @@ namespace Grind
 			sk->data->xp += a_xp;
 			spdlog::info("  {:.1f} XP toward the next level ({:.0f} / {:.0f})", a_xp, sk->data->xp, sk->data->levelThreshold);
 			if (!could && sk->CanLevelUp()) {
-				RE::DebugNotification(Tr("You can level up.").c_str());
+				RE::SendHUDMessage::ShowHUDMessage(Tr("You can level up.").c_str());
 			}
 		}
 
