@@ -24,6 +24,7 @@ namespace Config
 		// what it earns, on top of what the game's grindstone gave
 		float tierStep = 0.1f;       // the improvement one tier is worth (the game's own: 0.1 a level)
 		float beyondLegendary = 0.3f;  // what a full Legendary job adds past Legendary
+		float handXP = 1.0f;           // Smithing XP for work by hand: this share of what the game gave for the improvement, times the Overall
 
 		// the view
 		float tiltDeg = 40.0f;  // (the shared scene's; the grindstone sets its own camera)

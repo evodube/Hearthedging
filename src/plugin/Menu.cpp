@@ -59,6 +59,8 @@ namespace Menu
 			Hint("What one tier above (or below) the game's own improvement is worth. The game's grindstone gives 0.1 a level.");
 			Changed(UI::SliderFloat(L("Beyond Legendary").c_str(), &v.beyondLegendary, 0.0f, 1.0f, "%.2f"));
 			Hint("What a flawless job adds to a weapon that's already Legendary.");
+			Changed(UI::SliderFloat(L("Smithing XP by hand").c_str(), &v.handXP, 0.0f, 3.0f, "%.2f"));
+			Hint("Smithing XP for the work at the stone, on top of the game's own for the improvement: this much of the game's, times your Overall. 1: a 100% job doubles it. 0: none.");
 			UI::SeparatorText(L("The look").c_str());
 			Choice("Heat colours", v.heatColours, { "On every weapon", "Only on the game's own weapons", "Off" });
 			Hint("The steel turning straw, bronze and blue as it heats. The game's own weapons only: none on a weapon a mod adds, whose mesh may not be what Hearthedging expects. The heat bar shows it either way.");

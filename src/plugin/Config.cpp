@@ -78,6 +78,7 @@ namespace Config
 		put("General", "DressWarhammers", v.warhammers ? "1" : "0");
 		put("Rewards", "TierStep", f(v.tierStep));
 		put("Rewards", "BeyondLegendary", f(v.beyondLegendary));
+		put("Rewards", "HandXP", f(v.handXP));
 		put("View", "Zoom", f(v.zoom));
 		put("Play", "MouseSpeed", f(v.mouseSpeed));
 		put("Play", "UiScale", f(v.uiScale));
@@ -122,6 +123,7 @@ namespace Config
 		v.warhammers = Bool("General", "DressWarhammers", v.warhammers);
 		v.tierStep = std::clamp(Float("Rewards", "TierStep", v.tierStep), 0.0f, 1.0f);
 		v.beyondLegendary = std::clamp(Float("Rewards", "BeyondLegendary", v.beyondLegendary), 0.0f, 3.0f);
+		v.handXP = std::clamp(Float("Rewards", "HandXP", v.handXP), 0.0f, 5.0f);
 		v.zoom = std::clamp(Float("View", "Zoom", v.zoom), 0.5f, 2.0f);
 		v.mouseSpeed = std::clamp(Float("Play", "MouseSpeed", v.mouseSpeed), 0.1f, 5.0f);
 		v.uiScale = std::clamp(Float("Play", "UiScale", v.uiScale), 0.5f, 2.0f);

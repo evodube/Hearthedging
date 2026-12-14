@@ -153,6 +153,7 @@ namespace Grind
 			RE::TESObjectWEAP* weap = nullptr;
 			RE::ExtraDataList* xl = nullptr;
 			float              h0 = 1.0f, h1 = 1.0f;  // before, and as the game's grindstone left it
+			float              xpGame = 0.0f;         // the Smithing XP the game gave for the improvement
 			std::string        name, model;
 			he::Kind           kind = he::Kind::Other;
 		};
@@ -257,6 +258,7 @@ namespace Grind
 		// the outcome
 		he::Result g_result;
 		float      g_newHealth = 1.0f;
+		float      g_xpGive = 0.0f;  // Smithing XP for the work by hand (given on Finished)
 		bool       g_applied = false;
 
 		// sparks
@@ -467,8 +469,52 @@ namespace Grind
 			}
 		}
 
+		// the player's Smithing: its level and the XP toward the next, to see what the game gave for an improvement
+		struct SmithXP
+		{
+			float level = 0.0f, xp = 0.0f, threshold = 0.0f;
+		};
+		SmithXP g_xp0;
+		SmithXP ReadSmithXP()
+		{
+			auto* pc = RE::PlayerCharacter::GetSingleton();
+			auto* sk = pc ? pc->GetInfoRuntimeData().skills : nullptr;
+			if (!sk || !sk->data) {
+				return {};
+			}
+			const auto& d = sk->data->skills[RE::PlayerCharacter::PlayerSkills::Data::Skill::kSmithing];
+			return { d.level, d.xp, d.levelThreshold };
+		}
+		float XPSince(const SmithXP& a_was)
+		{
+			const SmithXP now = ReadSmithXP();
+			if (now.level > a_was.level + 0.5f) {  // levelled up on it: the rest of that level, and into the next
+				return std::max(0.0f, a_was.threshold - a_was.xp) + now.xp;
+			}
+			return std::max(0.0f, now.xp - a_was.xp);
+		}
+		// Smithing XP, as XP (what the skill's bar shows): the game's AddSkillExperience takes skill use, which the
+		// skill's use multiplier and offset turn into XP
+		void GiveSmithXP(float a_xp)
+		{
+			auto* pc = RE::PlayerCharacter::GetSingleton();
+			auto* av = RE::ActorValueList::GetSingleton() ? RE::ActorValueList::GetSingleton()->GetActorValue(RE::ActorValue::kSmithing) : nullptr;
+			if (!pc || a_xp <= 0.0f) {
+				return;
+			}
+			float use = a_xp;
+			if (av && av->skill && av->skill->useMult > 0.0f) {
+				use = std::max(0.0f, a_xp - av->skill->offsetMult) / av->skill->useMult;
+			}
+			if (use > 0.0f) {
+				pc->AddSkillExperience(RE::ActorValue::kSmithing, use);
+				spdlog::info("  {:.1f} Smithing XP for the work by hand", a_xp);
+			}
+		}
+
 		void Snapshot()
 		{
+			g_xp0 = ReadSmithXP();
 			g_snap.clear();
 			EachWeaponList([](RE::TESBoundObject* a_o, RE::ExtraDataList* a_xl) { g_snap[{ a_o, a_xl }] = HealthOf(a_xl); });
 		}
@@ -499,6 +545,7 @@ namespace Grind
 			if (!hit || !found.weap) {
 				return;
 			}
+			found.xpGame = XPSince(g_xp0);
 			Snapshot();
 			found.kind = KindOf(found.weap);
 			found.name = found.weap->GetName() ? found.weap->GetName() : "";
@@ -870,6 +917,7 @@ namespace Grind
 			g_phase = Phase::Loading;
 			g_loadT = 0.0;
 			g_applied = false;
+			g_xpGive = 0.0f;
 			g_toast.clear();
 			g_hint.clear();
 			g_hintCD.clear();
@@ -1023,6 +1071,7 @@ namespace Grind
 				delta = -cfg.tierStep;
 			}
 			g_newHealth = std::max(1.0f, g_job.h1 + delta);
+			g_xpGive = cfg.handXP * static_cast<float>(std::clamp(g_result.overall, 0.0, 1.0)) * g_job.xpGame;
 		}
 
 		void Apply()
@@ -1031,6 +1080,7 @@ namespace Grind
 				return;
 			}
 			g_applied = true;
+			GiveSmithXP(g_xpGive);  // the work by hand earns its own Smithing, as the game's improvement does
 			if (std::abs(g_newHealth - g_job.h1) < 0.0005f || !g_job.xl) {
 				return;
 			}
@@ -2055,7 +2105,13 @@ namespace Grind
 			y += F.g46->FontSize * 1.05f + S(14);
 			Ornament(dl, W * 0.5f, y, (std::min)(S(520), W * 0.8f));
 			y += S(12);
-			RichC(dl, F.g18, W * 0.5f, y, Alpha(kDimC, a), Alpha(kDimC, a), tierI >= 0 ? TrF("+{} damage", past ? 13 : kDmg[tierI]) : Tr("no bonus"), false);
+			{
+				std::string line = tierI >= 0 ? TrF("+{} damage", past ? 13 : kDmg[tierI]) : Tr("no bonus");
+				if (g_xpGive >= 0.5f) {
+					line += "  \xC2\xB7  " + TrF("+{} Smithing XP", static_cast<int>(std::round(g_xpGive)));
+				}
+				RichC(dl, F.g18, W * 0.5f, y, Alpha(kDimC, a), Alpha(kDimC, a), line, false);
+			}
 			y += S(28);
 			// the ladder
 			{
