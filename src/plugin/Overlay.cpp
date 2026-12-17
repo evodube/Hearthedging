@@ -156,7 +156,7 @@ namespace Overlay
 						std::lock_guard lk(g_inputMtx);
 						g_presses.push_back({ g_mx.load(), g_my.load(), 0, down, down && g_uiHover.load() });
 					} else if (down) {
-						// the keyboard's keys: B Esc (stop), Start Enter (done), Y F, X H, Back the sound panel, the pad's
+						// the keyboard's keys: B Esc (stop), Start Enter (done), Y the turn, Back the sound panel, the pad's
 						// up and down the arrow keys' (up is the view, C, too)
 						int key = 0;
 						if (code == Pad::kB) {
@@ -166,9 +166,7 @@ namespace Overlay
 						} else if (code == Pad::kDown) {
 							key = 0xD0;
 						} else if (code == Pad::kY) {
-							key = 0x21;  // F: turn the blade (the next face)
-						} else if (code == Pad::kX) {
-							key = 0x23;
+							key = kPadTurnKey;  // turn the blade (the next face)
 						} else if (code == Pad::kBack) {
 							key = kPadSoundKey;
 						} else if (code == Pad::kLeftShoulder) {

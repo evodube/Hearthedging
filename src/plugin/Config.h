@@ -14,6 +14,21 @@ namespace Config
 	inline constexpr const char* kSoundNames[] = { "ting", "tick", "whoosh", "thrum", "impact" };
 	inline constexpr const char* kSoundLabels[] = { "A face ringing clean", "The brace twist and the serving", "A string let go", "A string set ringing", "An arrow striking" };
 
+	// the keys the blade can be turned with: DirectInput scan codes and their names. Not the grindstone's own (Space, W,
+	// Q, C, Enter, Tab, Esc).
+	struct KeyName
+	{
+		int         code;
+		const char* name;
+	};
+	inline constexpr KeyName kTurnKeys[] = {
+		{ 0x21, "F" }, { 0x1E, "A" }, { 0x30, "B" }, { 0x20, "D" }, { 0x12, "E" }, { 0x22, "G" }, { 0x23, "H" }, { 0x17, "I" },
+		{ 0x24, "J" }, { 0x25, "K" }, { 0x26, "L" }, { 0x32, "M" }, { 0x31, "N" }, { 0x18, "O" }, { 0x19, "P" }, { 0x13, "R" },
+		{ 0x1F, "S" }, { 0x14, "T" }, { 0x16, "U" }, { 0x2F, "V" }, { 0x2D, "X" }, { 0x15, "Y" }, { 0x2C, "Z" },
+		{ 0x02, "1" }, { 0x03, "2" }, { 0x04, "3" }, { 0x05, "4" }, { 0x06, "5" }, { 0x07, "6" }, { 0x08, "7" }, { 0x09, "8" },
+		{ 0x0A, "9" }, { 0x0B, "0" },
+	};
+
 	struct Values
 	{
 		bool  enabled = true;   // off: the grindstone is the game's own, as if we weren't here
@@ -44,6 +59,7 @@ namespace Config
 		bool  hints = true;
 		bool  tips = true;
 		int   padStyle = 0;  // the controller's button names: 0 Xbox, 1 PlayStation
+		int   turnKey = 0x21;  // turns the blade over (the next face): a scan code, one of kTurnKeys (F)
 		bool  rumble = true; // the controller shakes with the work (a string popping off, the limb loading)
 
 		// the look
@@ -60,6 +76,7 @@ namespace Config
 
 	const Values& Get();
 	Values&       Edit();
+	const char*   TurnKeyName();  // the turn key, as the hints name it
 	void          Load();
 	void          Save();
 	bool          TipSeen(const char* a_name);

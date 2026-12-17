@@ -46,6 +46,16 @@ namespace Config
 
 	const Values& Get() { return g_values; }
 
+	const char* TurnKeyName()
+	{
+		for (const auto& k : kTurnKeys) {
+			if (k.code == g_values.turnKey) {
+				return k.name;
+			}
+		}
+		return "F";
+	}
+
 	bool TipSeen(const char* a_name) { return g_tipsSeen.count(a_name) > 0; }
 	void MarkTipSeen(const char* a_name)
 	{
@@ -95,6 +105,7 @@ namespace Config
 		put("Play", "Rumble", v.rumble ? "1" : "0");
 		put("Play", "Tips", v.tips ? "1" : "0");
 		put("Play", "ControllerButtons", v.padStyle == 1 ? "PlayStation" : "Xbox");
+		put("Play", "TurnKey", TurnKeyName());
 		put("Look", "HeatColours", v.heatColours == 1 ? "Game" : v.heatColours == 2 ? "Off" : "All");
 		put("Look", "HeadHeatColours", v.headHeat ? "1" : "0");
 		put("Look", "Sparks", f(v.sparks));
@@ -149,6 +160,19 @@ namespace Config
 			v.padStyle = _stricmp(pad.c_str(), "PlayStation") == 0 || _stricmp(pad.c_str(), "PS") == 0 ? 1 : 0;
 		}
 		{
+			const auto key = Str("Play", "TurnKey", "F");
+			bool       known = false;
+			for (const auto& k : kTurnKeys) {
+				if (_stricmp(key.c_str(), k.name) == 0) {
+					v.turnKey = k.code;
+					known = true;
+				}
+			}
+			if (!known) {
+				spdlog::warn("TurnKey = {} can't be used (a letter or a number, not W, Q or C): the blade turns with F", key);
+			}
+		}
+		{
 			const auto hc = Str("Look", "HeatColours", "All");
 			v.heatColours = _stricmp(hc.c_str(), "Game") == 0 ? 1 : (_stricmp(hc.c_str(), "Off") == 0 || hc == "0") ? 2 : 0;
 			const auto li = Str("Look", "Light", "Game");
@@ -169,8 +193,8 @@ namespace Config
 		v.debugOverlay = Bool("Debug", "Overlay", v.debugOverlay);
 		v.logInput = Bool("Debug", "LogInput", v.logInput);
 		g_values = v;
-		spdlog::info("Settings: {}, {}, a tier {:.2f}, beyond Legendary +{:.2f}, ui {}", v.enabled ? "on" : "off (the game's own grindstone)",
-			v.ask ? "asks each time" : "always by hand", v.tierStep, v.beyondLegendary, v.uiScale);
+		spdlog::info("Settings: {}, {}, a tier {:.2f}, beyond Legendary +{:.2f}, ui {}, turn key {}", v.enabled ? "on" : "off (the game's own grindstone)",
+			v.ask ? "asks each time" : "always by hand", v.tierStep, v.beyondLegendary, v.uiScale, TurnKeyName());
 	}
 
 	float EdgeStart(const std::string& a_model)

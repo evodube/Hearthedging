@@ -113,6 +113,16 @@ namespace Menu
 					UI::EndCombo();
 				}
 			}
+			if (UI::BeginCombo(L("Key to turn the blade over").c_str(), Config::TurnKeyName())) {
+				for (const auto& k : Config::kTurnKeys) {
+					if (UI::Selectable(k.name, v.turnKey == k.code)) {
+						v.turnKey = k.code;
+						g_dirty = true;
+					}
+				}
+				UI::EndCombo();
+			}
+			Hint("And to the next face of a mace or warhammer. Pick another if a different mod's hotkey takes this one at the grindstone.");
 			UI::SeparatorText(L("Language").c_str());
 			{
 				const auto file = Lang::File();

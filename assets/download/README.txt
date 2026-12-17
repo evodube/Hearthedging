@@ -24,6 +24,7 @@ Controls
   Left button      press it to the stone          Right button   feather-light
   W (hold)         water on the stone: cools the steel
   F                turn the blade over (the next face)      Q (hold)   look along the edge
+                   (F taken by another mod's hotkey? Change it: TurnKey in the INI, or the settings page)
   C                the view       Enter   done       Tab / Esc   stop (keeps the game's own)
 
   Restringing

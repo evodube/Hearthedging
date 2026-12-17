@@ -34,6 +34,7 @@ namespace Overlay
 	void               ScreenSize(float& a_w, float& a_h);  // the back buffer's size: the mouse's and the drawing's
 	inline constexpr int kPadSoundKey = 0x1000;  // the controller's Back: the sound panel
 	inline constexpr int kPadPumpKey = 0x1001;   // the controller's left shoulder: a pump of the bellows
+	inline constexpr int kPadTurnKey = 0x1002;   // the controller's Y: turn the blade (not F: the keyboard's key can be changed)
 
 	// An RGBA texture for ImGui (on the render thread, from DrawUi); null if it couldn't be made
 	void* CreateTexture(int a_w, int a_h, const void* a_rgba);

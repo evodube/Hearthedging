@@ -324,7 +324,7 @@ namespace Grind
 			if (a_key == "other-edge") return Tr("The blade turns over to its other edge.");
 			if (a_key == "other-face") return Tr("The head turns to the next face.");
 			if (a_key == "read") return Tr("Held up to the firelight.");
-			if (a_key == "one-edge") return TrF("An axe has one bit. Flip it with <em>[{}]</em> to grind the other face.", pad ? p.y : "F");
+			if (a_key == "one-edge") return TrF("An axe has one bit. Flip it with <em>[{}]</em> to grind the other face.", pad ? p.y : Config::TurnKeyName());
 			return {};
 		}
 		std::set<std::string> g_seen;
@@ -1590,10 +1590,13 @@ namespace Grind
 				if (IsBow() && bow::Key(k)) {
 					continue;
 				}
+				if (k == Config::Get().turnKey || k == Overlay::kPadTurnKey) {  // F, or the key chosen in the settings
+					if (!IsBow()) {
+						Post(Act::Turn);
+					}
+					continue;
+				}
 				switch (k) {
-				case 0x21:  // F
-					Post(Act::Turn);
-					break;
 				case 0x2E:  // C
 					Post(Act::View);
 					break;
@@ -1825,7 +1828,7 @@ namespace Grind
 				dl->AddText(F.g15, F.g15->FontSize, ImVec2(vx + S(60) - TW(F.g15, v), y + (S(20) - F.g15->FontSize) * 0.5f), kInkC, v.c_str());
 			}
 			y += rowH;
-			// each edge (face), and F to turn
+			// each edge (face), and the key to turn
 			std::string line;
 			const bool  pad = Overlay::UsingPad();
 			if (g_bl) {
@@ -1838,7 +1841,7 @@ namespace Grind
 						line += fmt::format("{}{}{}", i == g_bl->edge ? "\xe2\x96\xb8 " : "", TrF("Edge {}: {}%", i + 1, Pct(g_bl->MeanKeen(i), g_bl->EdgeDone(i))), bl(i));
 						line += "   \xc2\xb7   ";
 					}
-					line += TrF("{} to turn the blade", pad ? Pad().y : "F");
+					line += TrF("{} to turn the blade", pad ? Pad().y : Config::TurnKeyName());
 				} else if (!bl(0).empty()) {
 					line = Tr("Edge") + bl(0);
 				}
@@ -1852,7 +1855,7 @@ namespace Grind
 						f.round > 0.2 ? Tr(" (rounded)") : "");
 					line += "   \xc2\xb7   ";
 				}
-				line += g_bt->Count() > 1 ? TrF("{} for the next", pad ? Pad().y : "F") : std::string();
+				line += g_bt->Count() > 1 ? TrF("{} for the next", pad ? Pad().y : Config::TurnKeyName()) : std::string();
 			}
 			RichC(dl, F.g14, W * 0.5f, y + (subH - F.g14->FontSize) * 0.5f, kDimC, kDimC, line, false);
 			y += subH;
@@ -1933,7 +1936,7 @@ namespace Grind
 						L({ { Tr("Slide and angle the blade"), false }, { Tr("Mouse"), true } });
 					}
 					L({ { Tr("Press to the stone"), false }, { "LMB", true } });
-					L({ { Tr(g_bt ? "Next face" : "Turn the blade over"), false }, { "F", true }, { "\xc2\xb7 " + Tr("View"), false }, { "C", true } });
+					L({ { Tr(g_bt ? "Next face" : "Turn the blade over"), false }, { Config::TurnKeyName(), true }, { "\xc2\xb7 " + Tr("View"), false }, { "C", true } });
 					L({ { Tr("Done"), false }, { "Enter", true }, { "\xc2\xb7 " + Tr("Stop"), false }, { "Tab", true } });
 				}
 			}

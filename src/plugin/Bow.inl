@@ -2564,7 +2564,8 @@ namespace bow
 		case 0xD0:  // down
 			Twist(-1, fine);
 			return true;
-		case 0x21:  // F (the controller's Y): set the brace height
+		case 0x21:  // F: set the brace height
+		case Overlay::kPadTurnKey:  // (the controller's Y)
 			LockTune();
 			return true;
 		default:
