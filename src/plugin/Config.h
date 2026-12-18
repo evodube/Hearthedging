@@ -59,6 +59,7 @@ namespace Config
 		bool  hints = true;
 		bool  tips = true;
 		int   padStyle = 0;  // the controller's button names: 0 Xbox, 1 PlayStation
+		int   uiStyle = 0;   // the interface's look: 0 Forged (its own), 1 Dear Diary, 2 Skyrim (the game's own), 3 SkyUI
 		int   turnKey = 0x21;  // turns the blade over (the next face): a scan code, one of kTurnKeys (F)
 		bool  rumble = true; // the controller shakes with the work (a string popping off, the limb loading)
 

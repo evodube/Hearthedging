@@ -1,6 +1,7 @@
 // Hearthedging - sharpen by hand at Skyrim's grindstone.
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #include "Config.h"
+#include "UiLook.h"
 #include "Ini.h"
 
 namespace Config
@@ -105,6 +106,7 @@ namespace Config
 		put("Play", "Rumble", v.rumble ? "1" : "0");
 		put("Play", "Tips", v.tips ? "1" : "0");
 		put("Play", "ControllerButtons", v.padStyle == 1 ? "PlayStation" : "Xbox");
+		put("Look", "Interface", UiLook::kIni[std::clamp(v.uiStyle, 0, 3)]);
 		put("Play", "TurnKey", TurnKeyName());
 		put("Look", "HeatColours", v.heatColours == 1 ? "Game" : v.heatColours == 2 ? "Off" : "All");
 		put("Look", "HeadHeatColours", v.headHeat ? "1" : "0");
@@ -158,6 +160,10 @@ namespace Config
 		{
 			const auto pad = Str("Play", "ControllerButtons", "Xbox");
 			v.padStyle = _stricmp(pad.c_str(), "PlayStation") == 0 || _stricmp(pad.c_str(), "PS") == 0 ? 1 : 0;
+		}
+		{
+			const int s = UiLook::FromIni(Str("Look", "Interface", "Forged"));
+			v.uiStyle = s < 0 ? 0 : s;
 		}
 		{
 			const auto key = Str("Play", "TurnKey", "F");

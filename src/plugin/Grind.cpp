@@ -11,6 +11,7 @@
 #include "Scene.h"
 #include "SteamOverlay.h"
 #include "Ui.h"
+#include "UiLook.h"
 
 #include <sstream>
 
@@ -1625,19 +1626,36 @@ namespace Grind
 
 		// ---------------------------------------------------------------- the interface: the preview's HUD, 1:1
 		// soot black, bone-white text, one ember orange; Barlow Condensed; thin-ruled bands that fade at their ends
-		constexpr ImU32 kInkC = IM_COL32(235, 229, 214, 255);
-		constexpr ImU32 kDimC = IM_COL32(166, 159, 143, 255);
-		constexpr ImU32 kEmber = IM_COL32(255, 179, 90, 255);
-		constexpr ImU32 kOk = IM_COL32(159, 211, 138, 255);
-		constexpr ImU32 kBad = IM_COL32(255, 122, 92, 255);
+		ImU32 kInkC = IM_COL32(235, 229, 214, 255);
+		ImU32 kDimC = IM_COL32(166, 159, 143, 255);
+		ImU32 kEmber = IM_COL32(255, 179, 90, 255);
+		ImU32 kOk = IM_COL32(159, 211, 138, 255);
+		ImU32 kBad = IM_COL32(255, 122, 92, 255);
 		constexpr ImU32 kGoodT = IM_COL32(191, 240, 168, 255);
 		constexpr ImU32 kBadT = IM_COL32(255, 106, 76, 255);
-		constexpr ImU32 kLegend = IM_COL32(232, 207, 122, 255);
+		ImU32 kLegend = IM_COL32(232, 207, 122, 255);
+		// the interface style (UiLook): its colours over the mod's own each frame
+		const UiLook::Palette kOwnPal{ IM_COL32(235, 229, 214, 255), IM_COL32(166, 159, 143, 255), IM_COL32(255, 179, 90, 255), IM_COL32(159, 211, 138, 255), IM_COL32(255, 122, 92, 255), IM_COL32(232, 207, 122, 255) };
+		void ApplyLook()
+		{
+			UiLook::Palette p;
+			UiLook::Apply(Config::Get().uiStyle, p, kOwnPal);
+			kInkC = p.ink, kDimC = p.dim, kEmber = p.ember, kOk = p.ok, kBad = p.bad, kLegend = p.legend;
+			const Ui::Fonts& src = UiLook::Diary() ? Ui::FL : Ui::FM;  // (Dear Diary: the light condensed type)
+			F.g13 = src.g13, F.g14 = src.g14, F.g15 = src.g15, F.g15b = src.g15b, F.g16 = src.g16, F.g17 = src.g17;
+			F.g18 = src.g18, F.g19 = src.g19, F.g21 = src.g21, F.g30 = src.g30, F.g34 = src.g34, F.g46 = src.g46;
+		}
 		constexpr ImU32 kSure = IM_COL32(207, 224, 176, 255);
 
 		// a black band that fades at its ends, hairlines above and below that fade too (Skyrim's menu framing)
 		void Band(ImDrawList* a_dl, ImVec2 a_a, ImVec2 a_b)
 		{
+			{  // (the style's own: a full-width band is a card, or the strip along the bottom; a narrower one a box)
+				const ImVec2 ds = ImGui::GetIO().DisplaySize;
+				if (a_b.x - a_a.x >= ds.x * 0.98f ? UiLook::Surface(a_dl, a_a, a_b, a_b.y < ds.y - 1.0f, S(1)) : UiLook::Box(a_dl, a_a, a_b, S(1))) {
+					return;
+				}
+			}
 			const float w = a_b.x - a_a.x, e = w * 0.14f;
 			const ImU32 c0 = IM_COL32(0, 0, 0, 0), c1 = IM_COL32(0, 0, 0, 199);
 			a_dl->AddRectFilledMultiColor(a_a, ImVec2(a_a.x + e, a_b.y), c0, c1, c1, c0);
@@ -1706,7 +1724,7 @@ namespace Grind
 		// a bar: dark, a hairline border, filled with a colour (or the heat's gradient)
 		void BarP(ImDrawList* a_dl, float a_x, float a_y, float a_w, float a_h, float a_v, ImU32 a_fill, bool a_heat = false)
 		{
-			a_dl->AddRectFilled(ImVec2(a_x, a_y), ImVec2(a_x + a_w, a_y + a_h), IM_COL32(255, 255, 255, 18));
+			a_dl->AddRectFilled(ImVec2(a_x, a_y), ImVec2(a_x + a_w, a_y + a_h), UiLook::Track(1.0f));
 			const float fw = a_w * std::clamp(a_v, 0.0f, 1.0f);
 			if (a_heat) {
 				// #8a8a8a, #e8cf7a 50%, #b86a2a 66%, #7c4a9a 80%, #4f74c8 - shown up to the fill
@@ -1726,7 +1744,7 @@ namespace Grind
 			} else if (fw > 0.5f) {
 				a_dl->AddRectFilled(ImVec2(a_x, a_y), ImVec2(a_x + fw, a_y + a_h), a_fill);
 			}
-			a_dl->AddRect(ImVec2(a_x, a_y), ImVec2(a_x + a_w, a_y + a_h), IM_COL32(255, 255, 255, 31));
+			a_dl->AddRect(ImVec2(a_x, a_y), ImVec2(a_x + a_w, a_y + a_h), UiLook::TrackEdge(1.0f));
 		}
 
 		// ---- #ang: the angle (blades) or the square (heads), up top; not for Epic and Legendary work
@@ -1955,9 +1973,12 @@ namespace Grind
 				for (const auto& [t, key] : ln) {
 					if (key) {
 						const float kw = (std::max)(S(24), TW(F.g13, t) + S(12));
-						dl->AddRectFilled(ImVec2(x, y), ImVec2(x + kw, y + kh), IM_COL32(0, 0, 0, 115), S(3));
-						dl->AddRect(ImVec2(x, y), ImVec2(x + kw, y + kh), IM_COL32(235, 229, 214, 140), S(3));
-						dl->AddText(F.g13, F.g13->FontSize, ImVec2(x + (kw - TW(F.g13, t)) * 0.5f, y + (kh - F.g13->FontSize) * 0.5f), IM_COL32(255, 255, 255, 255), t.c_str());
+						ImU32 ktc = IM_COL32(255, 255, 255, 255);
+						if (!UiLook::KeyCap(dl, ImVec2(x, y), ImVec2(x + kw, y + kh), S(1), ktc)) {
+							dl->AddRectFilled(ImVec2(x, y), ImVec2(x + kw, y + kh), IM_COL32(0, 0, 0, 115), S(3));
+							dl->AddRect(ImVec2(x, y), ImVec2(x + kw, y + kh), IM_COL32(235, 229, 214, 140), S(3));
+						}
+						dl->AddText(F.g13, F.g13->FontSize, ImVec2(x + (kw - TW(F.g13, t)) * 0.5f, y + (kh - F.g13->FontSize) * 0.5f), ktc, t.c_str());
 						x += kw + S(8);
 					} else {
 						ShText(dl, F.g15, ImVec2(x, y + (kh - F.g15->FontSize) * 0.5f), kInkC, t);
@@ -1969,8 +1990,9 @@ namespace Grind
 		}
 
 		// a button as the preview draws them: dark, a hairline border; the primary one ember
-		bool Button(const char* a_id, const std::string& a_label, float a_x, float a_y, bool a_primary, float* a_w = nullptr)
+		bool Button(const char* a_id, const std::string& a_text, float a_x, float a_y, bool a_primary, float* a_w = nullptr)
 		{
+			const std::string a_label = UiLook::Caps(a_text);
 			auto*       dl = ImGui::GetWindowDrawList();
 			ImFont*     f = a_primary ? F.g19 : F.g15;
 			const float w = TW(f, a_label) + (a_primary ? S(44) : S(28)), h = a_primary ? S(46) : S(40);
@@ -1980,14 +2002,16 @@ namespace Grind
 			}
 			bool       hov = false;
 			const bool r = Clicked(a_id, ImVec2(a_x, a_y), ImVec2(a_x + w, a_y + h), &hov, true);
-			if (a_primary) {
+			ImU32 btc = kInkC;
+			if (UiLook::ButtonFace(dl, ImVec2(a_x, a_y), ImVec2(a_x + w, a_y + h), a_primary, hov, S(1), btc, kInkC, kDimC)) {
+			} else if (a_primary) {
 				dl->AddRectFilledMultiColor(ImVec2(a_x, a_y), ImVec2(a_x + w, a_y + h), IM_COL32(58, 36, 20, 255), IM_COL32(58, 36, 20, 255), IM_COL32(34, 21, 12, 255), IM_COL32(34, 21, 12, 255));
 				dl->AddRect(ImVec2(a_x, a_y), ImVec2(a_x + w, a_y + h), hov ? IM_COL32(220, 160, 100, 255) : IM_COL32(168, 112, 60, 255), S(2));
 			} else {
 				dl->AddRectFilled(ImVec2(a_x, a_y), ImVec2(a_x + w, a_y + h), IM_COL32(10, 9, 8, 168), S(2));
 				dl->AddRect(ImVec2(a_x, a_y), ImVec2(a_x + w, a_y + h), hov ? IM_COL32(235, 229, 214, 153) : IM_COL32(235, 229, 214, 71), S(2));
 			}
-			dl->AddText(f, f->FontSize, ImVec2(a_x + (w - TW(f, a_label)) * 0.5f, a_y + (h - f->FontSize) * 0.5f), kInkC, a_label.c_str());
+			dl->AddText(f, f->FontSize, ImVec2(a_x + (w - TW(f, a_label)) * 0.5f, a_y + (h - f->FontSize) * 0.5f), btc, a_label.c_str());
 			return r;
 		}
 		// a row of buttons, centred: returns which was clicked (-1 none)
@@ -2027,6 +2051,9 @@ namespace Grind
 		// the ornament under a title: two rules fading in to a small diamond
 		void Ornament(ImDrawList* a_dl, float a_cx, float a_y, float a_w)
 		{
+			if (UiLook::Ornament(a_dl, a_cx, a_y, a_w, S(1))) {
+				return;
+			}
 			const ImU32 c0 = IM_COL32(235, 229, 214, 0), c1 = IM_COL32(235, 229, 214, 178);
 			a_dl->AddRectFilledMultiColor(ImVec2(a_cx - a_w * 0.5f, a_y), ImVec2(a_cx - S(14), a_y + (std::max)(1.0f, g_ui)), c0, c1, c1, c0);
 			a_dl->AddRectFilledMultiColor(ImVec2(a_cx + S(14), a_y), ImVec2(a_cx + a_w * 0.5f, a_y + (std::max)(1.0f, g_ui)), c1, c0, c0, c1);
@@ -2152,19 +2179,22 @@ namespace Grind
 				for (int i = 0; i < 6; ++i) {
 					const float bw = TW(F.g14, names[i]) + S(16), bh = F.g14->FontSize + S(6);
 					const bool  hit = i == tierI, cap = i == allowed && !hit;
-					if (hit) {
-						dl->AddRectFilled(ImVec2(x, y), ImVec2(x + bw, y + bh), IM_COL32(255, 179, 90, static_cast<int>(36 * a)));
+					ImU32 ctc = hit ? Alpha(IM_COL32(255, 255, 255, 255), a) : Alpha(kDimC, a);
+					if (!UiLook::Chip(dl, ImVec2(x, y), ImVec2(x + bw, y + bh), hit, S(1), a, ctc, kDimC)) {
+						if (hit) {
+							dl->AddRectFilled(ImVec2(x, y), ImVec2(x + bw, y + bh), IM_COL32(255, 179, 90, static_cast<int>(36 * a)));
+						}
+						dl->AddRect(ImVec2(x, y), ImVec2(x + bw, y + bh), hit ? Alpha(kEmber, a) : IM_COL32(255, 255, 255, static_cast<int>(31 * a)));
 					}
-					dl->AddRect(ImVec2(x, y), ImVec2(x + bw, y + bh), hit ? Alpha(kEmber, a) : IM_COL32(255, 255, 255, static_cast<int>(31 * a)));
 					if (cap) {
 						dl->AddRect(ImVec2(x - S(2), y - S(2)), ImVec2(x + bw + S(2), y + bh + S(2)), IM_COL32(232, 207, 122, static_cast<int>(115 * a)));
 					}
-					dl->AddText(F.g14, F.g14->FontSize, ImVec2(x + S(8), y + S(3)), hit ? Alpha(IM_COL32(255, 255, 255, 255), a) : Alpha(kDimC, a), names[i].c_str());
+					dl->AddText(F.g14, F.g14->FontSize, ImVec2(x + S(8), y + S(3)), ctc, names[i].c_str());
 					x += bw + S(4);
 				}
 			}
 			y += S(34);
-			RichC(dl, F.g15, W * 0.5f, y, Alpha(IM_COL32(235, 229, 214, 217), a), Alpha(kInkC, a), c.rule, false);
+			RichC(dl, F.g15, W * 0.5f, y, Alpha(UiLook::g.soft, a), Alpha(kInkC, a), c.rule, false);
 			y += S(26);
 			RichC(dl, F.g19, W * 0.5f, y, Alpha(kInkC, a), Alpha(kInkC, a), c.verdict, false);
 			y += S(34);
@@ -2261,8 +2291,10 @@ namespace Grind
 			const float x0 = W - S(18) - w, y0 = S(16);
 			BeginArea("##sound", ImVec2(x0, y0), ImVec2(w, h));
 			auto* dl = ImGui::GetWindowDrawList();
-			dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), IM_COL32(10, 9, 8, 168), S(2));
-			dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), IM_COL32(235, 229, 214, 71), S(2));
+			if (!UiLook::Box(dl, ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), S(1))) {
+				dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), IM_COL32(10, 9, 8, 168), S(2));
+				dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), IM_COL32(235, 229, 214, 71), S(2));
+			}
 			dl->AddText(f, f->FontSize, ImVec2(x0 + padX, y0 + (h - f->FontSize) * 0.5f), kInkC, lab.c_str());
 			const float bx0 = x0 + padX + TW(f, lab) + gap, bx1 = bx0 + sw, cy = y0 + h * 0.5f;
 			ImGui::SetCursorScreenPos(ImVec2(bx0 - S(8), y0));
@@ -2448,6 +2480,7 @@ namespace Grind
 			return;
 		}
 		Ui::LoadArt();
+		ApplyLook();
 		auto& io = ImGui::GetIO();
 		io.MouseDrawCursor = false;
 		const float W = io.DisplaySize.x, H = io.DisplaySize.y;
@@ -2488,7 +2521,7 @@ namespace Grind
 		ToastLine(W, H);
 		DebugMarks();
 		if (!Overlay::GameCursorShown() && (g_phase != Phase::Working || IsBow() || g_soundHover || g_soundDrag)) {
-			Ui::Cursor();
+			Ui::Cursor(UiLook::g.cursor);
 		}
 	}
 }
