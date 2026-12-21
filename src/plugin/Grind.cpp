@@ -925,6 +925,10 @@ namespace Grind
 			if (Scene::IsOpen()) {
 				return;
 			}
+			if (Overlay::Broken()) {
+				spdlog::info("Drawing the grindstone crashed earlier: the game's own until the game's restarted");
+				return;
+			}
 			if (!Overlay::InstallInputSink()) {  // (normally in since the game data loaded: this is the last chance)
 				spdlog::error("No input for the grindstone: the game's own improvement is kept");
 				return;
@@ -968,7 +972,7 @@ namespace Grind
 						GameSound::Play(GameSound::kOpen, 0.8f * kPV);
 					}
 				} else if (fail) {
-					RE::SendHUDMessage::ShowHUDMessage("Hearthedging couldn't restring this one: the game's own improvement is kept.");
+					RE::SendHUDMessage::ShowHUDMessage(Tr("Hearthedging couldn't restring this one: the game's own improvement is kept.").c_str());
 					CloseWork();
 				}
 				return;
@@ -978,7 +982,7 @@ namespace Grind
 			if (!Scene::Geometry(P.weapon, pos, tri, &blood, g_loadT < 1.5)) {  // (its blood shapes waited for a moment)
 				if (g_loadT > 4.0) {
 					spdlog::warn("{}: its mesh never came back from the graphics card - the game's own improvement is kept", g_job.name);
-					RE::SendHUDMessage::ShowHUDMessage("Hearthedging couldn't read this weapon's mesh: the game's own improvement is kept.");
+					RE::SendHUDMessage::ShowHUDMessage(Tr("Hearthedging couldn't read this weapon's mesh: the game's own improvement is kept.").c_str());
 					CloseWork();
 				}
 				return;
@@ -1016,7 +1020,7 @@ namespace Grind
 				}
 				if (g_head.faces.empty()) {
 					spdlog::info("{}: no faces found to dress - the game's own is kept", g_job.name);
-					RE::SendHUDMessage::ShowHUDMessage("Hearthedging found nothing on this head to dress: the game's own improvement is kept.");
+					RE::SendHUDMessage::ShowHUDMessage(Tr("Hearthedging found nothing on this head to dress: the game's own improvement is kept.").c_str());
 					CloseWork();
 					return;
 				}
@@ -1042,7 +1046,7 @@ namespace Grind
 				}
 				if (g_blade.edges.empty()) {
 					spdlog::info("{}: {}", g_job.name, g_log);
-					RE::SendHUDMessage::ShowHUDMessage("This edge can't be worked at the grindstone (it runs across the head): the game's own improvement is kept.");
+					RE::SendHUDMessage::ShowHUDMessage(Tr("This edge can't be worked at the grindstone (it runs across the head): the game's own improvement is kept.").c_str());
 					CloseWork();
 					return;
 				}
@@ -2397,6 +2401,7 @@ namespace Grind
 		Audio::SetPaused(paused);
 		if (paused) {
 			Overlay::TakePresses();
+			Overlay::TakeKeys();  // (typed into the Steam overlay, not here: a chat's Enter would answer a card once it closed)
 			g_lmb = g_rmb = false;
 			return;
 		}
@@ -2408,7 +2413,7 @@ namespace Grind
 		// a fight: drop out, keeping the game's own
 		if (auto* pc = RE::PlayerCharacter::GetSingleton(); pc && pc->IsInCombat() && g_phase != Phase::Result) {
 			spdlog::info("In combat: left the grindstone, the game's own {} is kept", g_job.name);
-			RE::SendHUDMessage::ShowHUDMessage("You're in a fight: the game's own improvement is kept.");
+			RE::SendHUDMessage::ShowHUDMessage(Tr("You're in a fight: the game's own improvement is kept.").c_str());
 			CloseWork();
 			return;
 		}
@@ -2418,7 +2423,7 @@ namespace Grind
 		if (s_undrawn > 6.0) {
 			s_undrawn = 0.0;
 			spdlog::error("The grindstone couldn't draw for 6 s: closed, the game's own {} is kept", g_job.name);
-			RE::SendHUDMessage::ShowHUDMessage("Hearthedging couldn't draw the grindstone here, so the game's own improvement was kept. See Hearthedging.log.");
+			RE::SendHUDMessage::ShowHUDMessage(Tr("Hearthedging couldn't draw the grindstone here, so the game's own improvement was kept. See Hearthedging.log.").c_str());
 			CloseWork();
 			return;
 		}

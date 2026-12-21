@@ -981,6 +981,7 @@ namespace Scene
 			__try {
 				Overlay::OnMenuDisplay();
 			} __except (Overlay::SehFilter(GetExceptionInformation(), "MenuDisplay")) {
+				Overlay::DrawBroke();  // (once: the next tick closes it)
 			}
 		}
 
@@ -1035,7 +1036,7 @@ namespace Scene
 				} __except (Overlay::SehFilter(GetExceptionInformation(), "Tick")) {
 					g_failed = true;
 				}
-				if (g_failed) {
+				if (g_failed || (g_open && Overlay::Broken())) {
 					g_failed = false;
 					Grind::Abort();
 				}

@@ -28,7 +28,10 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(${PROJECT_NAME} PRIVATE imgui::imgui d3d11 dxgi d3dcompiler ole32)
 
 if (MSVC)
-    target_compile_options(${PROJECT_NAME} PRIVATE /utf-8 /permissive- /Zc:preprocessor)
+    # /EHa: a crash caught by one of our __try blocks still runs the destructors on the way out, so a held lock is let go (as
+    # Hearthenchant). With the default /EHsc it stayed held, and closing up after the crash took the game down.
+    string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+    target_compile_options(${PROJECT_NAME} PRIVATE /utf-8 /permissive- /Zc:preprocessor /EHa)
     target_link_options(${PROJECT_NAME} PRIVATE "$<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF>")
     # the grindstone's rules are plain C++ with no PCH of their own
     set_source_files_properties(src/sim/Wheel.cpp src/sim/Detect.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
